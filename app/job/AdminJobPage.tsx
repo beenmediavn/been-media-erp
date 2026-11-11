@@ -47,7 +47,7 @@ const makeAssignment = (role = "Thợ chụp") => ({
   salary_amount: role === "Thợ quay" ? 900000 : role === "Flycam" ? 1200000 : role === "Editor" ? 500000 : 700000,
   note: "",
   client_requested: false,
-  contact_visible: true,
+  contact_visible: false,
   reserve_worker_id: "",
 });
 
@@ -257,7 +257,7 @@ export default function AdminJobPage() {
           salary_amount: Number(assignment.salary_amount || 0),
           note: assignment.note || "",
           client_requested: Boolean(assignment.client_requested),
-          contact_visible: assignment.contact_visible ?? true,
+          contact_visible: assignment.contact_visible ?? false,
           reserve_worker_id: "",
         }))
       }));
@@ -272,7 +272,7 @@ export default function AdminJobPage() {
             salary_amount: Number(assignment.salary_amount || 0),
             note: assignment.note || "",
             client_requested: Boolean(assignment.client_requested),
-            contact_visible: assignment.contact_visible ?? true,
+            contact_visible: assignment.contact_visible ?? false,
             reserve_worker_id: "",
           });
         });
@@ -661,7 +661,7 @@ export default function AdminJobPage() {
                 salary_amount: Number(assignment.salary_amount || 0),
                 note: assignment.note,
                 client_requested: Boolean(assignment.client_requested),
-                contact_visible: assignment.contact_visible ?? true,
+                contact_visible: assignment.contact_visible ?? false,
                 work_location_name: location.location_name,
                 work_location_address: location.address,
                 work_location_phone: location.phone,
@@ -1434,7 +1434,7 @@ function JobForm(props: any) {
                               <label className="flex items-center gap-2 cursor-pointer text-xs font-semibold text-blue-700 bg-blue-50 px-3 py-1 rounded-lg border border-blue-200">
                                 <input
                                   type="checkbox"
-                                  checked={assignment.contact_visible ?? true}
+                                  checked={assignment.contact_visible ?? false}
                                   onChange={(e) => updateAssignment(dayIndex, locIndex, assIndex, "contact_visible", e.target.checked)}
                                   className="rounded border-blue-400 text-blue-600"
                                 />

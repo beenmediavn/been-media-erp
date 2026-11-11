@@ -2,8 +2,10 @@
 import { useEffect,useMemo,useState } from "react";
 import Link from "next/link";
 import MainLayout from "./components/layout/MainLayout";
+import { fetchAll } from "@/lib/fetch-all";
 import { supabase } from "@/lib/supabase";
 import { CalendarDays,Wallet,Users,CircleDollarSign,BellRing,AlertTriangle,ChevronRight,Plus,ReceiptText,UserRound,BarChart3 } from "lucide-react";
+import { salaryLedger } from "@/lib/salary-ledger";
 import { formatDateVN } from "@/lib/date-vn";
 
 const money=(v:any)=>Number(v||0).toLocaleString("vi-VN")+" đ";
@@ -21,8 +23,9 @@ export default function AdminDashboard(){
   const target=`/job?open=${encodeURIComponent(String(jobId))}&edit=1&focus=staff&v=835`;
   window.location.assign(target);
  };
+ const [employees,setEmployees]=useState<any[]>([]),[adjustments,setAdjustments]=useState<any[]>([]),[posts,setPosts]=useState<any[]>([]);
  const [jobs,setJobs]=useState<any[]>([]),[jobDays,setJobDays]=useState<any[]>([]),[assignments,setAssignments]=useState<any[]>([]),[salaryPayments,setSalaryPayments]=useState<any[]>([]),[advances,setAdvances]=useState<any[]>([]),[transactions,setTransactions]=useState<any[]>([]),[loading,setLoading]=useState(true);
- async function load(){setLoading(true);const res=await Promise.all([supabase.from("jobs").select("*, customers(*)").is("deleted_at",null),supabase.from("job_days").select("*, jobs(*, customers(*)), job_assignments(*, employees(*))").order("shooting_date",{ascending:true}),supabase.from("job_assignments").select("*, jobs(status,deleted_at)"),supabase.from("salary_payments").select("*"),supabase.from("salary_advances").select("*"),supabase.from("finance_transactions").select("*")]);setJobs(res[0].data||[]);setJobDays((res[1].data||[]).filter((d:any)=>d.jobs && !d.jobs.deleted_at));setAssignments((res[2].data||[]).filter((a:any)=>a.jobs && !a.jobs.deleted_at));setSalaryPayments(res[3].data||[]);setAdvances(res[4].data||[]);setTransactions(res[5].data||[]);setLoading(false)}
+ async function load(){setLoading(true);const res=await Promise.all([fetchAll(supabase.from("jobs").select("*, customers(*)").is("deleted_at",null)),fetchAll(supabase.from("job_days").select("*, jobs(*, customers(*)), job_assignments(*, employees(*))").order("shooting_date",{ascending:true})),fetchAll(supabase.from("job_assignments").select("*, jobs(status,deleted_at,event_name),job_days(shooting_date,start_time,end_time)")),fetchAll(supabase.from("salary_payments").select("*")),fetchAll(supabase.from("salary_advances").select("*")),fetchAll(supabase.from("finance_transactions").select("*")),fetchAll(supabase.from("employees").select("id").is("deleted_at",null)),fetchAll(supabase.from("salary_adjustments").select("*")),fetchAll(supabase.from("job_post_productions").select("*,jobs(deleted_at,event_name)"))]);setJobs(res[0].data||[]);setJobDays((res[1].data||[]).filter((d:any)=>d.jobs && !d.jobs.deleted_at));setAssignments((res[2].data||[]).filter((a:any)=>a.jobs && !a.jobs.deleted_at));setSalaryPayments(res[3].data||[]);setAdvances(res[4].data||[]);setTransactions(res[5].data||[]);setEmployees(res[6].data||[]);setAdjustments(res[7].data||[]);setPosts(res[8].data||[]);setLoading(false)}
  useEffect(()=>{load()},[]);
  const today=localDate(),tomorrow=addDays(1),month=today.slice(0,7),year=Number(today.slice(0,4));
  const todayRows=jobDays.filter(x=>x.shooting_date===today),tomorrowRows=jobDays.filter(x=>x.shooting_date===tomorrow);
@@ -34,7 +37,7 @@ export default function AdminDashboard(){
  const monthRevenue=monthJobs.reduce((s,j)=>s+Number(j.total_price||0),0);
  const debt=debtJobs.reduce((s,j)=>s+Math.max(Number(j.debt||0),0),0);
  const payableAssignments=assignments.filter((a:any)=>statusDone(a.jobs?.status));
- const salaryDue=Math.max(payableAssignments.reduce((s,a)=>s+Number(a.salary_amount||0),0)-salaryPayments.reduce((s,p)=>s+Number(p.amount||0),0)-advances.reduce((s,a)=>s+Number(a.amount||0),0),0);
+ const salaryDue=employees.reduce((sum,e)=>sum+salaryLedger(e.id,assignments,posts,adjustments,advances,salaryPayments).remaining,0);
  const monthExpense=transactions.filter(t=>t.transaction_type==="expense"&&String(t.transaction_date||"").startsWith(month)).reduce((s,t)=>s+Number(t.amount||0),0);
  const monthIncome=transactions.filter(t=>t.transaction_type==="income"&&String(t.transaction_date||"").startsWith(month)).reduce((s,t)=>s+Number(t.amount||0),0);
  const monthProfit=Math.max(monthRevenue-monthExpense-assignments.filter(a=>monthJobIds.has(a.job_id)).reduce((s,a)=>s+Number(a.salary_amount||0),0),0);

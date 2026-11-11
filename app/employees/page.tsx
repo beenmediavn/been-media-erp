@@ -2,32 +2,12 @@
 
 import { useEffect, useMemo, useState } from "react";
 import MainLayout from "../components/layout/MainLayout";
+import { fetchAll } from "@/lib/fetch-all";
 import { supabase } from "@/lib/supabase";
 import MoneyInput from "../components/MoneyInput";
 import { formatDateVN } from "@/lib/date-vn";
 
-// Kiểm tra Job đã hoàn thành thủ công
-const isJobCompleted = (status: any) => {
-  const s = String(status || "").trim().toLowerCase();
-  return s.includes("hoàn thành") || s.includes("đã hoàn thành") || s.includes("đã bàn giao");
-};
-
-// Kiểm tra ca chụp đã qua ngày/giờ
-const isDayEnded = (day: any) => {
-  const date = String(day?.shooting_date || "");
-  if (!date) return false;
-  const now = new Date();
-  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-  if (date < today) return true;
-  if (date > today) return false;
-  const end = String(day?.end_time || "").slice(0, 5);
-  if (!end) return false;
-  const current = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
-  return end <= current;
-};
-
-// Job thực tế đã xong ca làm
-const isAssignmentDone = (a: any) => isJobCompleted(a?.jobs?.status) || isDayEnded(a?.job_days);
+import { assignmentCompleted as isAssignmentDone, salaryLedger } from "@/lib/salary-ledger";
 
 export default function EmployeesPage() {
   const [employees, setEmployees] = useState<any[]>([]);
@@ -61,16 +41,16 @@ export default function EmployeesPage() {
       .is("deleted_at", null)
       .order("created_at", { ascending: false });
 
-    const { data: ass } = await supabase
+    const { data: ass } = await fetchAll(supabase
       .from("job_assignments")
-      .select("*, jobs(id, customer_name, event_name, status, deleted_at), job_days(shooting_date, start_time, end_time)");
+      .select("*, jobs(id, customer_name, event_name, status, deleted_at), job_days(shooting_date, start_time, end_time)"));
 
-    const { data: adv } = await supabase.from("salary_advances").select("*");
-    const { data: pay } = await supabase.from("salary_payments").select("*");
-    const { data: adj } = await supabase.from("salary_adjustments").select("*");
+    const { data: adv } = await fetchAll(supabase.from("salary_advances").select("*"));
+    const { data: pay } = await fetchAll(supabase.from("salary_payments").select("*"));
+    const { data: adj } = await fetchAll(supabase.from("salary_adjustments").select("*"));
 
     try {
-      const { data: postData } = await supabase.from("job_post_productions").select("*");
+      const { data: postData } = await fetchAll(supabase.from("job_post_productions").select("*,jobs(event_name,customer_name,deleted_at)"));
       setPostProductions(postData || []);
     } catch {
       setPostProductions([]);
@@ -132,14 +112,15 @@ export default function EmployeesPage() {
         .filter((p) => p.employee_id === emp.id)
         .reduce((sum, p) => sum + Number(p.amount || 0), 0);
 
-      const remain = Math.max(totalEarnedDone - totalAdvance - totalPaid, 0);
+      const ledger=salaryLedger(emp.id,assignments,postProductions,adjustments,advances,payments);
+      const remain = ledger.remaining;
 
       return {
         ...emp,
         doneJobsCount: empAssignmentsDone.length,
         totalJobsCount: empAssignmentsAll.length,
         assignedSalary: totalSalaryAssigned,
-        earnedSalary: totalEarnedDone,
+        earnedSalary: ledger.earned,
         totalAdvance,
         totalPaid,
         remain,

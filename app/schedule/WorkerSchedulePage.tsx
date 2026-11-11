@@ -5,7 +5,8 @@ import MainLayout from "../components/layout/MainLayout";
 import { supabase } from "@/lib/supabase";
 import { getOfflineCache, setOfflineCache } from "@/lib/offline-db";
 import type { AppUser } from "@/lib/auth";
-import { formatVNDate, workerStatus } from "@/lib/workerAccess";
+import { formatVNDate, workerStatus, contactIsVisible } from "@/lib/workerAccess";
+import WorkerCrew from "../components/WorkerCrew";
 import { lunarShortFromISO } from "@/lib/lunar";
 import { CalendarCheck, Clock3, MapPin, Users, Wallet, X, Copy, ChevronRight, PhoneCall } from "lucide-react";
 import { formatDateVN } from "@/lib/date-vn";
@@ -32,7 +33,7 @@ export default function WorkerSchedulePage({ user }: { user: AppUser }) {
     ] = await Promise.all([
       supabase
         .from("job_assignments")
-        .select("id,role,salary_amount,work_location_name,work_location_address,work_location_phone,note,contact_visible,jobs(*, customers(*), job_days(*, job_locations(*), job_assignments(*, employees(*)))), job_days(id,shooting_date,start_time,end_time,location,note)")
+        .select("id,job_day_id,role,salary_amount,work_location_name,work_location_address,work_location_phone,note,contact_visible,jobs(*, customers(*), job_days(*, job_locations(*), job_assignments(id, employee_id, role, work_location_name, employees(full_name)))), job_days(id,shooting_date,start_time,end_time,location,note)")
         .eq("employee_id", user.id),
       supabase
         .from("reserve_workers")
@@ -55,13 +56,15 @@ export default function WorkerSchedulePage({ user }: { user: AppUser }) {
       return;
     }
 
-    setRows(jobData || []);
+    setRows((jobData || []).filter((a:any) => a.jobs && !a.jobs.deleted_at));
     setReserveRows(resData || []);
     setOfflineCache(`worker-schedule-${user.id}`, jobData || []).catch(() => {});
   }
 
   useEffect(() => {
     load();
+    const timer = setInterval(() => setRows(current => [...current]), 30000);
+    return () => clearInterval(timer);
   }, [user.id]);
 
   const y = cursor.getFullYear();
@@ -120,6 +123,9 @@ export default function WorkerSchedulePage({ user }: { user: AppUser }) {
         `📍 Địa điểm: ${d.location || "Chưa nhập"}`
       );
     });
+    const open = contactIsVisible(assignment, assignment.job_days?.shooting_date, assignment.job_days?.start_time);
+    lines.push(`SĐT liên hệ: ${open ? (assignment.work_location_phone || job.customers?.phone || job.customer_phone || "Chưa có") : "Chưa mở (trước 48 giờ)"}`);
+    for (const d of job.job_days || []) for (const a of d.job_assignments || []) lines.push(`Ekip ${formatDateVN(d.shooting_date)}: ${a.employees?.full_name || "Nhân sự"} • ${a.role} • ${a.work_location_name || ""}`);
     navigator.clipboard.writeText(lines.join("\n"));
     alert("Đã sao chép thông tin Job!");
   };
@@ -316,6 +322,7 @@ export default function WorkerSchedulePage({ user }: { user: AppUser }) {
                 <p>• Tiền công dự kiến: <b className="text-emerald-600">{money(viewingAssignment.salary_amount)}</b></p>
               </div>
 
+              <WorkerCrew job={viewingAssignment.jobs} userId={user.id} />
               {/* KHU VỰC HIỂN THỊ TẤT CẢ ĐỊA ĐIỂM TRONG JOB (NHÀ TRAI & NHÀ GÁI) VÀ NHẤN MẠNH CHỖ THỢ LÀM */}
               <div className="rounded-2xl border border-blue-200 bg-blue-50/40 p-4 space-y-3">
                 <p className="font-bold text-slate-900 text-sm flex items-center gap-1.5">
@@ -324,14 +331,14 @@ export default function WorkerSchedulePage({ user }: { user: AppUser }) {
 
                 {(() => {
                   const currentDay = (viewingAssignment.jobs?.job_days || []).find(
-                    (d: any) => d.id === viewingAssignment.job_day_id || d.shooting_date === viewingAssignment.job_days?.shooting_date
+                    (d: any) => d.id === viewingAssignment.job_day_id
                   ) || viewingAssignment.job_days;
 
                   const locations = currentDay?.job_locations || [];
                   const cust = viewingAssignment.jobs?.customers || {};
 
                   // Lấy thông tin số điện thoại đã mở (hoặc hiển thị thông báo nếu chưa mở)
-                  const isContactOpen = Boolean(viewingAssignment.contact_visible);
+                  const isContactOpen = contactIsVisible(viewingAssignment, viewingAssignment.job_days?.shooting_date, viewingAssignment.job_days?.start_time);
                   const mainPhone = cust.phone || viewingAssignment.jobs?.customer_phone || "";
                   const subPhone = cust.secondary_phone || viewingAssignment.jobs?.secondary_phone || "";
 
@@ -341,7 +348,7 @@ export default function WorkerSchedulePage({ user }: { user: AppUser }) {
                         <p className="font-semibold text-slate-800">Phân công của bạn:</p>
                         <p className="text-xs text-slate-600">
                           {viewingAssignment.role} • {viewingAssignment.work_location_name || "Địa điểm"} — {viewingAssignment.work_location_address || currentDay?.location || "Chưa có địa chỉ"}
-                        </p>
+                        </p><p>SĐT: {isContactOpen ? (viewingAssignment.work_location_phone || mainPhone || "Chưa có SĐT") : "🔒 SĐT mở trước 48 giờ"}</p>
                       </div>
                     );
                   }
@@ -349,10 +356,10 @@ export default function WorkerSchedulePage({ user }: { user: AppUser }) {
                   return locations.map((loc: any, idx: number) => {
                     const locNameLower = String(loc.location_name || "").toLowerCase();
                     const workNameLower = String(viewingAssignment.work_location_name || "").toLowerCase();
-                    const isMyLocation = locNameLower.includes(workNameLower) || workNameLower.includes(locNameLower) || (locations.length === 1);
+                    const isMyLocation = (Boolean(locNameLower && workNameLower) && (locNameLower.includes(workNameLower) || workNameLower.includes(locNameLower))) || (locations.length === 1);
 
                     const isGroom = locNameLower.includes("trai");
-                    const phoneToDisplay = isGroom ? mainPhone : subPhone;
+                    const phoneToDisplay = loc.phone || loc.contact_phone || (isMyLocation ? viewingAssignment.work_location_phone : "") || (isGroom ? mainPhone : subPhone);
 
                     return (
                       <div

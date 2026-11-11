@@ -4,6 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import MainLayout from "../components/layout/MainLayout";
 import { supabase } from "@/lib/supabase";
 import { formatDateVN } from "@/lib/date-vn";
+import { contactIsVisible } from "@/lib/workerAccess";
+import WorkerCrew from "../components/WorkerCrew";
 import { PhoneCall, MapPin, Clock, Wallet } from "lucide-react";
 
 const money = (value: number | string | null | undefined) =>
@@ -18,18 +20,20 @@ export default function WorkerJobPage({ user }: { user: any }) {
     setLoading(true);
     const { data, error } = await supabase
       .from("job_assignments")
-      .select("id, role, salary_amount, note, client_requested, contact_visible, work_location_name, work_location_address, work_location_phone, job_days(shooting_date, start_time, end_time, note), jobs(id, job_code, event_name, customer_name, customer_phone, secondary_phone, service, total_price, deposit, note, customers(full_name, phone, secondary_phone, address, facebook))")
+      .select("id, role, salary_amount, note, client_requested, contact_visible, work_location_name, work_location_address, work_location_phone, job_days(shooting_date, start_time, end_time, note), jobs(id, job_code, event_name, customer_name, customer_phone, secondary_phone, service, deleted_at, note, job_days(id, shooting_date, start_time, end_time, job_assignments(id, employee_id, role, work_location_name, employees(full_name))), customers(full_name, phone, secondary_phone, address, facebook))")
       .eq("employee_id", user?.id)
       .order("created_at", { ascending: false });
 
     setLoading(false);
     if (!error && data) {
-      setAssignments(data);
+      setAssignments(data.filter((a:any) => a.jobs && !a.jobs.deleted_at));
     }
   }
 
   useEffect(() => {
     if (user?.id) load();
+    const timer = setInterval(() => setAssignments(current => [...current]), 30000);
+    return () => clearInterval(timer);
   }, [user?.id]);
 
   return (
@@ -78,7 +82,7 @@ export default function WorkerJobPage({ user }: { user: any }) {
                       <div className="font-bold text-slate-800">{item.work_location_name || "Địa điểm chính"}</div>
                       <div className="text-slate-500">{item.work_location_address || job.customers?.address || "Chưa có địa chỉ"}</div>
                       <div className="text-emerald-700 font-mono font-bold mt-0.5">
-                        {item.contact_visible !== false ? (item.work_location_phone || job.customers?.phone || "Chưa có SĐT") : "🔒 SĐT sẽ mở trước 2 ngày"}
+                        {contactIsVisible(item, day.shooting_date, day.start_time) ? (item.work_location_phone || job.customers?.phone || "Chưa có SĐT") : "🔒 SĐT sẽ mở trước 2 ngày"}
                       </div>
                     </td>
                     <td className="p-3.5 text-right font-bold text-slate-800">
@@ -109,7 +113,7 @@ export default function WorkerJobPage({ user }: { user: any }) {
 
       {viewingAssignment && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <div className="bg-white rounded-2xl p-6 w-full max-w-lg space-y-4 shadow-xl text-xs">
+          <div className="bg-white rounded-2xl p-6 w-full max-w-lg max-h-[90vh] overflow-y-auto space-y-4 shadow-xl text-xs">
             <div className="flex justify-between items-center border-b pb-3">
               <h3 className="font-bold text-sm text-slate-800">Chi tiết phân công công việc</h3>
               <button onClick={() => setViewingAssignment(null)} className="font-bold text-slate-400 hover:text-slate-700">✕</button>
@@ -118,10 +122,11 @@ export default function WorkerJobPage({ user }: { user: any }) {
               <p><span className="font-semibold text-slate-500">Sự kiện:</span> <span className="font-bold text-slate-800">{viewingAssignment.jobs?.event_name}</span></p>
               <p><span className="font-semibold text-slate-500">Vai trò của bạn:</span> <span className="font-bold text-blue-700">{viewingAssignment.role}</span></p>
               <p><span className="font-semibold text-slate-500">Địa điểm làm việc:</span> <span className="font-bold">{viewingAssignment.work_location_name} - {viewingAssignment.work_location_address}</span></p>
-              <p><span className="font-semibold text-slate-500">Số điện thoại liên hệ:</span> <span className="font-mono font-bold text-emerald-700">{viewingAssignment.contact_visible !== false ? (viewingAssignment.work_location_phone || viewingAssignment.jobs?.customers?.phone) : "Chưa mở (Sẽ mở trước 2 ngày)"}</span></p>
+              <p><span className="font-semibold text-slate-500">Số điện thoại liên hệ:</span> <span className="font-mono font-bold text-emerald-700">{contactIsVisible(viewingAssignment, viewingAssignment.job_days?.shooting_date, viewingAssignment.job_days?.start_time) ? (viewingAssignment.work_location_phone || viewingAssignment.jobs?.customers?.phone) : "Chưa mở (Sẽ mở trước 2 ngày)"}</span></p>
               <p><span className="font-semibold text-slate-500">Tiền công:</span> <span className="font-bold text-slate-900">{money(viewingAssignment.salary_amount)}</span></p>
               {viewingAssignment.note && <p><span className="font-semibold text-slate-500">Ghi chú riêng:</span> {viewingAssignment.note}</p>}
             </div>
+            <WorkerCrew job={viewingAssignment.jobs} userId={user.id} />
             <div className="flex justify-end pt-2">
               <button
                 onClick={() => setViewingAssignment(null)}

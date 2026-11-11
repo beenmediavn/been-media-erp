@@ -1,33 +1,17 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 import MainLayout from "../components/layout/MainLayout";
+import { fetchAll } from "@/lib/fetch-all";
 import { supabase } from "@/lib/supabase";
 import MoneyInput from "../components/MoneyInput";
 import { formatDateVN } from "@/lib/date-vn";
 import { requireEditPin } from "@/lib/admin-pin";
 
+import { assignmentCompleted, salaryLedger, paymentAllocations, vnToday, type SalaryEntry } from "@/lib/salary-ledger";
+import SalaryLedgerDetail from "../components/SalaryLedgerDetail";
+
 type SalaryFilter = "all" | "paid" | "unpaid" | "debt" | "advance";
-
-const jobCompleted = (status: any) => {
-  const s = String(status || "").trim().toLowerCase();
-  return s.includes("hoàn thành") || s.includes("đã hoàn thành") || s.includes("đã bàn giao");
-};
-
-const dayHasEnded = (day: any) => {
-  const date = String(day?.shooting_date || "");
-  if (!date) return false;
-  const now = new Date();
-  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-  if (date < today) return true;
-  if (date > today) return false;
-  const end = String(day?.end_time || "").slice(0, 5);
-  if (!end) return false;
-  const current = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
-  return end <= current;
-};
-
-const assignmentCompleted = (a: any) => jobCompleted(a?.jobs?.status) || dayHasEnded(a?.job_days);
 
 const FILTERS: { key: SalaryFilter; label: string }[] = [
   { key: "all", label: "Tất cả" },
@@ -53,37 +37,43 @@ export default function AdminSalaryPage() {
     adjustment_type: "penalty",
   });
   const [selectedEmployee, setSelectedEmployee] = useState<any>(null);
-  const [statementEmployee, setStatementEmployee] = useState<any>(null);
+  const [statementSelection, setStatementEmployee] = useState<any>(null);
   const [statementType, setStatementType] = useState<"ACCUMULATED" | "MONTHLY">("ACCUMULATED");
   const [statementMonth, setStatementMonth] = useState(new Date().toISOString().slice(0, 7));
   const [isSendingStatement, setIsSendingStatement] = useState(false);
   const [isSendingMessage, setIsSendingMessage] = useState(false);
   const [copySuccess, setCopySuccess] = useState(false);
 
-  const [filter, setFilter] = useState<SalaryFilter>("all");
+  const [filter, setFilter] = useState<SalaryFilter>("debt");
   const [search, setSearch] = useState("");
   const [editingTxn, setEditingTxn] = useState<any>(null);
 
+  const mutationLock = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [loadError, setLoadError] = useState("");
   const [month, setMonth] = useState<string>("ALL");
 
   const formatMoney = (n: number) => Number(n || 0).toLocaleString("vi-VN") + " đ";
 
   const loadData = async () => {
-    const { data: emp } = await supabase.from("employees").select("*").is("deleted_at", null).order("created_at", { ascending: false });
-    const { data: ass } = await supabase
+    const { data: emp, error: empError } = await fetchAll(supabase.from("employees").select("*").is("deleted_at", null).order("created_at", { ascending: false }));
+    const { data: ass, error: assError } = await fetchAll(supabase
       .from("job_assignments")
-      .select("*, jobs(id, customer_name, event_name, service, status, deleted_at), job_days(shooting_date,start_time,end_time)");
-    const { data: adv } = await supabase.from("salary_advances").select("*").order("advance_date", { ascending: false });
-    const { data: pay } = await supabase.from("salary_payments").select("*").order("payment_date", { ascending: false });
-    const { data: adj } = await supabase.from("salary_adjustments").select("*, jobs(event_name,customer_name)").order("adjustment_date", { ascending: false });
+      .select("*, jobs(id, customer_name, event_name, service, status, deleted_at), job_days(shooting_date,start_time,end_time)"));
+    const { data: adv, error: advError } = await fetchAll(supabase.from("salary_advances").select("*").order("advance_date", { ascending: false }));
+    const { data: pay, error: payError } = await fetchAll(supabase.from("salary_payments").select("*").order("payment_date", { ascending: false }));
+    const { data: adj, error: adjError } = await fetchAll(supabase.from("salary_adjustments").select("*, jobs(event_name,customer_name)").order("adjustment_date", { ascending: false }));
 
     try {
-      const { data: postData } = await supabase.from("job_post_productions").select("*, jobs(id, customer_name, event_name)");
+      const { data: postData } = await fetchAll(supabase.from("job_post_productions").select("*, jobs(id, customer_name, event_name, deleted_at)"));
       setPostProductions(postData || []);
     } catch {
       setPostProductions([]);
     }
 
+    const error=empError||assError||advError||payError||adjError;
+    if(error) {setLoadError("Không tải đủ dữ liệu lương: "+error.message);return;}
+    setLoadError("");
     setEmployees(emp || []);
     setAssignments(ass || []);
     setAdvances(adv || []);
@@ -92,7 +82,7 @@ export default function AdminSalaryPage() {
   };
 
   useEffect(() => {
-    loadData();
+    loadData().catch(()=>{});
   }, []);
 
   useEffect(() => {
@@ -131,99 +121,29 @@ export default function AdminSalaryPage() {
     return adjustments.filter((a) => a.adjustment_date?.startsWith(month));
   }, [adjustments, month]);
 
-  const rows = useMemo(() => {
-    return employees.map((emp) => {
-      const empAssignmentsRaw = filteredAssignments.filter((a) => a.employee_id === emp.id);
-
-      const seenAssignments = new Set<string>();
-      const empAssignmentsAll = empAssignmentsRaw
-        .filter((a: any) => {
-          const key = [
-            String(a.job_id || ""),
-            String(a.job_day_id || a.job_days?.shooting_date || ""),
-            String(a.employee_id || ""),
-            String(a.role || "").trim().toLowerCase(),
-            String(a.work_location_name || "").trim().toLowerCase(),
-            String(a.work_location_address || "").trim().toLowerCase(),
-            String(a.job_days?.start_time || "").slice(0, 5),
-            String(a.job_days?.end_time || "").slice(0, 5),
-          ].join("|");
-          if (seenAssignments.has(key)) return false;
-          seenAssignments.add(key);
-          return true;
-        })
-        .sort((a: any, b: any) => {
-          const dateA = String(a.job_days?.shooting_date || "");
-          const dateB = String(b.job_days?.shooting_date || "");
-          return dateA.localeCompare(dateB);
-        });
-
-      const empAssignments = empAssignmentsAll.filter((a) => assignmentCompleted(a));
-      const assignedSalary = empAssignmentsAll.reduce((sum, a) => sum + Number(a.salary_amount || 0), 0);
-      const baseSalary = empAssignments.reduce((sum, a) => sum + Number(a.salary_amount || 0), 0);
-
-      const empPosts = postProductions
-        .filter(
-          (p: any) =>
-            p.assigned_user_id === emp.id &&
-            p.status === "COMPLETED" &&
-            (month === "ALL" || (p.completed_at && p.completed_at.startsWith(month)))
-        )
-        .sort((a: any, b: any) => String(a.completed_at || "").localeCompare(String(b.completed_at || "")));
-
-      const postSalary = empPosts.reduce((sum, p) => sum + Number(p.actual_price || p.default_price || 0), 0);
-
-      const allEmployeeAdjustments = filteredAdjustments.filter((a) => a.employee_id === emp.id);
-      const completedJobIds = new Set(empAssignments.map((a: any) => a.job_id));
-      const employeeAdjustments = allEmployeeAdjustments.filter((a: any) => !a.job_id || completedJobIds.has(a.job_id));
-      const adjustmentTotal = employeeAdjustments.reduce((sum, a) => sum + Number(a.amount || 0), 0);
-
-      const totalSalary = baseSalary + postSalary + adjustmentTotal;
-      const totalAdvance = filteredAdvances.filter((a) => a.employee_id === emp.id).reduce((sum, a) => sum + Number(a.amount || 0), 0);
-      const totalPaid = filteredPayments.filter((p) => p.employee_id === emp.id).reduce((sum, p) => sum + Number(p.amount || 0), 0);
-
-      const remainRaw = totalSalary - totalAdvance - totalPaid;
-      const remain = Math.max(remainRaw, 0);
-      const overpaid = Math.max(-remainRaw, 0);
-
-      let paidPool = totalAdvance + totalPaid;
-      const salaryJobs = [...empAssignments]
-        .sort((a: any, b: any) => String(a.job_days?.shooting_date || "").localeCompare(String(b.job_days?.shooting_date || "")))
-        .map((a: any) => {
-          const linkedAdj = employeeAdjustments.filter((x: any) => x.job_id === a.job_id).reduce((sum: number, x: any) => sum + Number(x.amount || 0), 0);
-          const due = Math.max(Number(a.salary_amount || 0) + linkedAdj, 0);
-          const allocated = Math.min(Math.max(paidPool, 0), due);
-          paidPool = Math.max(paidPool - allocated, 0);
-          return { ...a, jobDue: due, jobPaid: allocated, jobRemain: Math.max(due - allocated, 0) };
-        });
-
-      return {
-        ...emp,
-        assignedSalary: assignedSalary + postSalary,
-        baseSalary: baseSalary + postSalary,
-        postSalary,
-        adjustmentTotal,
-        employeeAdjustments,
-        totalSalary,
-        totalAdvance,
-        totalPaid,
-        remain,
-        remainRaw,
-        overpaid,
-        jobs: empAssignmentsAll,
-        completedJobs: empAssignments,
-        postJobs: empPosts,
-        salaryJobs,
-      };
-    });
-  }, [employees, filteredAssignments, postProductions, filteredAdvances, filteredPayments, filteredAdjustments, month]);
+  const allRows = useMemo(() => employees.map(emp => {
+    const ledger = salaryLedger(emp.id, assignments, postProductions, adjustments, advances, payments);
+    const jobs = assignments.filter((a:any)=>a.employee_id===emp.id && a.jobs && !a.jobs.deleted_at);
+    const salaryJobs = ledger.entries.filter((e:SalaryEntry)=>e.kind==='job').map(e=>({...e.raw,jobDue:e.amount,jobPaid:e.paid,jobRemain:e.remaining}));
+    const postJobs = ledger.entries.filter((e:SalaryEntry)=>e.kind==='post').map(e=>({...e.raw,jobRemain:e.remaining}));
+    return {...emp,ledger,jobs,salaryJobs,postJobs,completedJobs:salaryJobs,assignedSalary:ledger.entries.filter((e:SalaryEntry)=>e.kind!=='adjustment').reduce((s:number,e:SalaryEntry)=>s+e.amount,0)+ledger.upcoming.reduce((s:number,a:any)=>s+Number(a.salary_amount||0),0),baseSalary:ledger.entries.filter((e:SalaryEntry)=>e.kind!=='adjustment').reduce((s:number,e:SalaryEntry)=>s+e.amount,0),postSalary:ledger.entries.filter((e:SalaryEntry)=>e.kind==='post').reduce((s:number,e:SalaryEntry)=>s+e.amount,0),employeeAdjustments:ledger.adjustments,adjustmentTotal:ledger.adjustments.reduce((s:number,a:any)=>s+Number(a.amount||0),0),totalSalary:ledger.earned,totalAdvance:ledger.advanced,totalPaid:ledger.paid,remain:ledger.remaining,remainRaw:ledger.balance,overpaid:ledger.overpaid};
+  }),[employees,assignments,postProductions,adjustments,advances,payments]);
+  const rows = useMemo(()=>allRows.map(emp=>{
+    if(month==='ALL') return emp;
+    const entries=emp.ledger.entries.filter((e:SalaryEntry)=>e.date.startsWith(month));
+    const periodAdjustments=emp.ledger.adjustments.filter((a:any)=>String(a.adjustment_date).startsWith(month));
+    const periodAdjustmentTotal=periodAdjustments.reduce((sum:number,a:any)=>sum+Number(a.amount||0),0);
+    const salaryJobs=emp.salaryJobs.filter((a:any)=>a.job_days?.shooting_date?.startsWith(month));
+    const postJobs=emp.postJobs.filter((a:any)=>a.completed_at?.startsWith(month));
+    return {...emp,adjustmentTotal:periodAdjustmentTotal,employeeAdjustments:periodAdjustments,salaryJobs,postJobs,completedJobs:salaryJobs,jobs:emp.jobs.filter((a:any)=>a.job_days?.shooting_date?.startsWith(month)),baseSalary:entries.filter((e:SalaryEntry)=>e.kind!=='adjustment').reduce((s:number,e:SalaryEntry)=>s+e.amount,0),assignedSalary:entries.reduce((s:number,e:SalaryEntry)=>s+e.amount,0)+emp.ledger.upcoming.filter((a:any)=>a.job_days?.shooting_date?.startsWith(month)).reduce((s:number,a:any)=>s+Number(a.salary_amount||0),0),totalSalary:entries.filter((e:SalaryEntry)=>e.kind!=='adjustment').reduce((s:number,e:SalaryEntry)=>s+e.amount,0)+periodAdjustmentTotal,remain:entries.reduce((s:number,e:SalaryEntry)=>s+e.remaining,0),totalAdvance:filteredAdvances.filter((a:any)=>a.employee_id===emp.id).reduce((s:number,a:any)=>s+Number(a.amount||0),0),totalPaid:filteredPayments.filter((a:any)=>a.employee_id===emp.id).reduce((s:number,a:any)=>s+Number(a.amount||0),0)};
+  }),[allRows,month,filteredAdvances,filteredPayments]);
 
   useEffect(() => {
     if (selectedEmployee) {
-      const refreshed = rows.find((r) => r.id === selectedEmployee.id);
+      const refreshed = allRows.find((r) => r.id === selectedEmployee.id);
       if (refreshed) setSelectedEmployee(refreshed);
     }
-  }, [rows]);
+  }, [allRows]);
 
   const filteredRows = useMemo(() => {
     const keyword = search.trim().toLowerCase();
@@ -247,8 +167,9 @@ export default function AdminSalaryPage() {
   const debtRows = rows.filter((r) => r.remain > 0).sort((a, b) => b.remain - a.remain);
 
   const addAdvance = async (employeeId: string) => {
+    if(mutationLock.current) return;
     const amount = Number(prompt("Nhập số tiền ứng:") || 0);
-    if (!amount) return;
+    if (!Number.isFinite(amount) || amount <= 0) return;
 
     const today = new Date().toISOString().slice(0, 10);
     const { data: row, error } = await supabase
@@ -274,35 +195,31 @@ export default function AdminSalaryPage() {
     await loadData();
   };
 
-  const addPayment = async (employeeId: string, maxAmount?: number) => {
-    const amount = Number(prompt("Nhập số tiền thanh toán lương:", String(Math.max(Number(maxAmount || 0), 0))) || 0);
-    if (!amount) return;
-
-    const today = new Date().toISOString().slice(0, 10);
-    const { data: row, error } = await supabase
-      .from("salary_payments")
-      .insert([{ employee_id: employeeId, amount, payment_date: today, note: "Thanh toán lương" }])
-      .select("id")
-      .single();
-    if (error) return alert(error.message);
-    if (row) {
-      await supabase.from("finance_transactions").insert([
-        {
-          transaction_date: today,
-          transaction_type: "expense",
-          amount,
-          category: "Lương thợ",
-          description: "Thanh toán lương nhân sự",
-          employee_id: employeeId,
-          source_type: "salary_payment",
-          source_id: row.id,
-        },
-      ]);
-    }
-    await loadData();
+  const payEntries = async (employeeId: string, targets: SalaryEntry[]) => {
+    if(mutationLock.current) return;
+    if(loadError) return alert("Chưa tải đủ dữ liệu. Vui lòng tải lại trang trước khi thanh toán.");
+    const maximum=targets.reduce((sum,e)=>sum+e.remaining,0);
+    if(maximum<=0) return alert("Không có công đã làm còn nợ để thanh toán.");
+    const raw=prompt("Số tiền thanh toán cho các khoản đang chọn (có thể trả một phần):",String(maximum));
+    if(raw===null) return;
+    const amount=Number(raw);
+    if(!Number.isFinite(amount)||amount<=0||amount>maximum) return alert("Nhập số tiền lớn hơn 0 và không vượt số nợ đang chọn.");
+    mutationLock.current=true;setBusy(true);
+    try {
+      const allocations=paymentAllocations(targets,amount);
+      const note="Thanh toán công: "+targets.filter(e=>allocations.some(a=>a.key===e.key)).map(e=>`${e.date} ${e.title} (${e.role})`).join("; ");
+      const {error}=await supabase.rpc("pay_salary_allocated",{p_employee_id:employeeId,p_amount:amount,p_payment_date:vnToday(),p_note:note,p_allocations:allocations,p_request_id:crypto.randomUUID(),p_expected_paid:allRows.find(e=>e.id===employeeId)?.ledger.paid||0});
+      if(error) throw error;
+      await loadData();
+    } catch(error:any) { alert("Chưa ghi nhận thanh toán: "+error.message+". Nếu chưa cập nhật SQL, hãy chạy file UPDATE_SALARY_2026_11_11.sql trước."); }
+    finally {mutationLock.current=false;setBusy(false);}
+  };
+  const addPayment = async (employeeId: string, _maxAmount?: number) => {
+    const emp=allRows.find(e=>e.id===employeeId);
+    if(emp) await payEntries(employeeId,emp.ledger.entries.filter((e:SalaryEntry)=>e.remaining>0&&(month==='ALL'||e.date.startsWith(month))));
   };
 
-  const openTxnEdit = (type: "advance" | "payment", row: any) => setEditingTxn({ type, ...row });
+  const openTxnEdit = (type: "advance" | "payment", row: any) => { if (row.allocations?.length) return alert("Khoản này đã gắn công cụ thể. Hãy xóa giao dịch rồi thanh toán lại để phân bổ đúng."); setEditingTxn({ type, ...row }); };
   const saveTxnEdit = async () => {
     if (!editingTxn) return;
     const table = editingTxn.type === "advance" ? "salary_advances" : "salary_payments";
@@ -357,10 +274,12 @@ export default function AdminSalaryPage() {
   };
 
   const savePenalty = async () => {
+    if (mutationLock.current) return;
     if (!penaltyForm.employee_id) return alert("Chưa chọn nhân sự");
     const amount = Math.abs(Number(penaltyForm.amount || 0));
     if (!amount) return alert(penaltyForm.adjustment_type === "bonus" ? "Nhập số tiền thưởng" : "Nhập số tiền khấu trừ");
     if (!String(penaltyForm.note || "").trim()) return alert(penaltyForm.adjustment_type === "bonus" ? "Nhập nội dung thưởng" : "Nhập nội dung vi phạm");
+    mutationLock.current=true;setBusy(true);
     const { error } = await supabase.from("salary_adjustments").insert([
       {
         employee_id: penaltyForm.employee_id,
@@ -371,11 +290,20 @@ export default function AdminSalaryPage() {
         received_by_studio: false,
       },
     ]);
+    mutationLock.current=false;setBusy(false);
     if (error) return alert(error.message);
     setShowPenalty(false);
     await loadData();
   };
 
+  const statementEmployee = useMemo(()=>{
+    const employee=allRows.find(e=>e.id===statementSelection?.id);
+    if(!employee) return null;
+    const entries=employee.ledger.entries.filter((e:SalaryEntry)=>e.remaining>0&&(statementType==='ACCUMULATED'||e.date.startsWith(statementMonth)));
+    const salaryJobs=entries.filter((e:SalaryEntry)=>e.kind==='job').map((e:SalaryEntry)=>({...e.raw,jobRemain:e.remaining,salary_amount:e.remaining}));
+    const postJobs=entries.filter((e:SalaryEntry)=>e.kind==='post').map((e:SalaryEntry)=>({...e.raw,actual_price:e.remaining}));
+    return {...employee,salaryJobs,postJobs,statementEntries:entries,baseSalary:entries.reduce((s:number,e:SalaryEntry)=>s+e.remaining,0),postSalary:entries.filter((e:SalaryEntry)=>e.kind==='post').reduce((s:number,e:SalaryEntry)=>s+e.remaining,0),totalAdvance:0,totalPaid:0,adjustmentTotal:0,employeeAdjustments:[],remain:entries.reduce((s:number,e:SalaryEntry)=>s+e.remaining,0)};
+  },[allRows,statementSelection,statementType,statementMonth]);
   const handleCopyStatementText = () => {
     if (!statementEmployee) return;
 
@@ -386,6 +314,7 @@ export default function AdminSalaryPage() {
     text += `1. DANH SÁCH JOB & HẬU KỲ ĐÃ HOÀN THÀNH:\n`;
 
     const jobs = statementEmployee.salaryJobs || [];
+    for (const e of statementEmployee.statementEntries.filter((e:any)=>e.kind==='adjustment')) text += `- [${formatDateVN(e.date)}] ${e.title}: còn nợ ${formatMoney(e.remaining)}\n`;
     if (jobs.length === 0 && (!statementEmployee.postJobs || statementEmployee.postJobs.length === 0)) {
       text += `- Không có job hoàn thành trong kỳ\n`;
     } else {
@@ -397,10 +326,10 @@ export default function AdminSalaryPage() {
       });
     }
 
-    text += `👉 Tổng công Job & Hậu kỳ: ${formatMoney(statementEmployee.baseSalary)}\n\n`;
+    text += `👉 Tổng còn nợ trong sao kê: ${formatMoney(statementEmployee.baseSalary)}\n\n`;
     text += `2. CÁC KHOẢN TẠM ỨNG & THƯỞNG/PHẠT:\n`;
 
-    const empAdvances = filteredAdvances.filter((a) => a.employee_id === statementEmployee.id);
+    const empAdvances: any[] = [];
     if (empAdvances.length === 0 && (!statementEmployee.employeeAdjustments || statementEmployee.employeeAdjustments.length === 0)) {
       text += `- Không có khoản ứng hoặc thưởng/phạt\n`;
     } else {
@@ -480,6 +409,7 @@ export default function AdminSalaryPage() {
       paid_amount: statementEmployee.totalPaid,
       closing_balance: statementEmployee.remain,
       breakdown_data: {
+        entries: statementEmployee.statementEntries,
         jobs: statementEmployee.salaryJobs || [],
         postJobs: statementEmployee.postJobs || [],
         adjustments: statementEmployee.employeeAdjustments || [],
@@ -499,6 +429,7 @@ export default function AdminSalaryPage() {
 
   return (
     <MainLayout>
+      {loadError&&<p role="alert" className="rounded bg-red-50 p-4 text-red-700">{loadError}</p>}
       <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h1 className="text-2xl sm:text-3xl font-bold">Lương nhân sự</h1>
@@ -519,9 +450,7 @@ export default function AdminSalaryPage() {
               className="border rounded-xl p-3 bg-white text-sm font-semibold text-slate-700 shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
             >
               <option value="ALL">Tất cả thời gian (Cộng dồn nợ)</option>
-              <option value={new Date().toISOString().slice(0, 7)}>Tháng hiện tại ({new Date().toISOString().slice(0, 7)})</option>
-              <option value="2026-09">Tháng 09/2026</option>
-              <option value="2026-08">Tháng 08/2026</option>
+              {Array.from(new Set([vnToday().slice(0,7),...assignments.map(a=>a.job_days?.shooting_date?.slice(0,7)),...payments.map(p=>p.payment_date?.slice(0,7)),...advances.map(a=>a.advance_date?.slice(0,7))])).filter(Boolean).sort().reverse().map(m=><option key={m} value={m}>Tháng {m}</option>)}
             </select>
           </div>
         </div>
@@ -646,7 +575,7 @@ export default function AdminSalaryPage() {
               {filteredRows.map((emp) => {
                 let statusBadge = null;
                 if (emp.jobs.length === 0 && emp.totalSalary === 0 && emp.totalAdvance === 0) {
-                  statusBadge = <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 font-medium">Chưa có lương</span>;
+                  statusBadge = <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 font-medium">Không phát sinh lương</span>;
                 } else if (emp.overpaid > 0) {
                   statusBadge = <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 font-semibold">Trả dư {formatMoney(emp.overpaid)}</span>;
                 } else if (emp.remain > 0) {
@@ -654,7 +583,7 @@ export default function AdminSalaryPage() {
                 } else if (emp.totalSalary > 0) {
                   statusBadge = <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-semibold">Đã thanh toán đủ</span>;
                 } else {
-                  statusBadge = <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 font-medium">Chưa có lương</span>;
+                  statusBadge = <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 font-medium">Không phát sinh lương</span>;
                 }
 
                 return (
@@ -868,59 +797,7 @@ export default function AdminSalaryPage() {
               </div>
             </div>
 
-            <div className="overflow-auto flex-1 border rounded-xl">
-              <table className="w-full min-w-[700px] text-xs">
-                <thead>
-                  <tr className="border-b bg-gray-50 text-slate-600 sticky top-0">
-                    <th className="text-left p-2.5">Ngày</th>
-                    <th className="text-left p-2.5">Khách / sự kiện</th>
-                    <th className="text-left p-2.5">Vai trò</th>
-                    <th className="text-left p-2.5">Trạng thái</th>
-                    <th className="text-left p-2.5">Địa điểm</th>
-                    <th className="text-right p-2.5">Lương</th>
-                    <th className="text-right p-2.5">Còn nợ Job</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y">
-                  {[...(selectedEmployee.salaryJobs || []), ...selectedEmployee.jobs.filter((j: any) => !assignmentCompleted(j))]
-                    .sort((a: any, b: any) => String(a.job_days?.shooting_date || "").localeCompare(String(b.job_days?.shooting_date || "")))
-                    .map((job: any) => (
-                      <tr key={job.id} className="hover:bg-slate-50">
-                        <td className="p-2.5">{formatDateVN(job.job_days?.shooting_date)}</td>
-                        <td className="p-2.5 font-medium">{job.jobs?.event_name || job.jobs?.customer_name}</td>
-                        <td className="p-2.5">{job.role}</td>
-                        <td className="p-2.5">
-                          <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${assignmentCompleted(job) ? "bg-emerald-100 text-emerald-700" : "bg-slate-100 text-slate-600"}`}>
-                            {assignmentCompleted(job) ? "Đã xong" : (job.jobs?.status || "Chưa xong")}
-                          </span>
-                        </td>
-                        <td className="p-2.5 text-slate-500">{job.work_location_name}</td>
-                        <td className="p-2.5 text-right font-bold">{formatMoney(job.salary_amount)}</td>
-                        <td className="p-2.5 text-right">
-                          {assignmentCompleted(job) ? (
-                            <b className={Number(job.jobRemain || 0) > 0 ? "text-red-600" : "text-emerald-700"}>
-                              {Number(job.jobRemain || 0) > 0 ? formatMoney(job.jobRemain) : "ĐÃ TRẢ ĐỦ"}
-                            </b>
-                          ) : (
-                            <span className="text-slate-400">Job tương lai</span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  {selectedEmployee.postJobs?.map((p: any) => (
-                    <tr key={p.id} className="bg-purple-50/30 hover:bg-purple-50/60">
-                      <td className="p-2.5">{formatDateVN(p.completed_at?.slice(0, 10))}</td>
-                      <td className="p-2.5 font-medium">{p.jobs?.event_name || p.jobs?.customer_name}</td>
-                      <td className="p-2.5 text-purple-700 font-semibold">{p.type === "EDIT_VIDEO" ? "Hậu kỳ Video" : "Hậu kỳ PTS"}</td>
-                      <td className="p-2.5"><span className="rounded-full px-2 py-0.5 text-[10px] font-bold bg-purple-100 text-purple-700">Đã xong</span></td>
-                      <td className="p-2.5 text-slate-500">Tại studio</td>
-                      <td className="p-2.5 text-right font-bold text-purple-700">{formatMoney(p.actual_price || p.default_price)}</td>
-                      <td className="p-2.5 text-right text-emerald-700 font-semibold">-</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <div className="overflow-auto flex-1 border rounded-xl p-3"><SalaryLedgerDetail ledger={selectedEmployee.ledger} employeeId={selectedEmployee.id} payments={payments} advances={advances} adjustments={adjustments} busy={busy} onPay={targets=>payEntries(selectedEmployee.id,targets)} /></div>
 
             <div className="flex justify-end pt-3 mt-3 border-t">
               <button
@@ -986,7 +863,7 @@ export default function AdminSalaryPage() {
               </div>
 
               <div>
-                <h4 className="font-bold text-slate-800 mb-2 uppercase">1. Job & Hậu kỳ hoàn thành (Đủ điều kiện thanh toán)</h4>
+                <h4 className="font-bold text-slate-800 mb-2 uppercase">1. Các khoản đã làm còn nợ (sau đối trừ)</h4>
                 <div className="border rounded-xl overflow-x-auto">
                   <table className="w-full text-left">
                     <thead className="bg-slate-100 text-slate-600 text-[11px] border-b">
@@ -1008,6 +885,7 @@ export default function AdminSalaryPage() {
                           <td className="p-2.5 text-right font-bold text-blue-700">{formatMoney(j.salary_amount)}</td>
                         </tr>
                       ))}
+                      {statementEmployee.statementEntries.filter((e:any)=>e.kind==='adjustment').map((e:any)=><tr key={e.key}><td className="p-2.5">{formatDateVN(e.date)}</td><td>{e.title}</td><td>{e.role}</td><td>Còn nợ</td><td>{formatMoney(e.remaining)}</td></tr>)}
                       {(statementEmployee.postJobs || []).map((p: any) => (
                         <tr key={p.id} className="bg-purple-50/40">
                           <td className="p-2.5 whitespace-nowrap">{formatDateVN(p.completed_at?.slice(0, 10))}</td>
@@ -1020,7 +898,7 @@ export default function AdminSalaryPage() {
                     </tbody>
                     <tfoot className="bg-slate-50 font-bold border-t">
                       <tr>
-                        <td colSpan={4} className="p-2.5 text-right">Tổng công Job & Hậu kỳ:</td>
+                        <td colSpan={4} className="p-2.5 text-right">Tổng còn nợ trong sao kê:</td>
                         <td className="p-2.5 text-right text-blue-700">{formatMoney(statementEmployee.baseSalary)}</td>
                       </tr>
                     </tfoot>
@@ -1029,7 +907,7 @@ export default function AdminSalaryPage() {
               </div>
 
               <div>
-                <h4 className="font-bold text-slate-800 mb-2 uppercase">2. Khoản đã tạm ứng & Thưởng / Khấu trừ</h4>
+                <h4 className="font-bold text-slate-800 mb-2 uppercase">2. Sao kê đã trừ các khoản ứng, thanh toán và khấu trừ</h4>
                 <div className="border rounded-xl overflow-x-auto">
                   <table className="w-full text-left">
                     <thead className="bg-slate-100 text-slate-600 text-[11px] border-b">
@@ -1041,7 +919,7 @@ export default function AdminSalaryPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y">
-                      {filteredAdvances
+                      {([] as any[])
                         .filter((a) => a.employee_id === statementEmployee.id)
                         .map((a) => (
                           <tr key={a.id}>
@@ -1070,7 +948,7 @@ export default function AdminSalaryPage() {
 
               <div className="bg-slate-900 text-white p-4 rounded-xl flex flex-col sm:flex-row justify-between items-center gap-3">
                 <div className="space-y-1 text-xs">
-                  <p>(+) Tổng công Job & Hậu kỳ: <b>{formatMoney(statementEmployee.baseSalary)}</b></p>
+                  <p>(+) Tổng còn nợ trong sao kê: <b>{formatMoney(statementEmployee.baseSalary)}</b></p>
                   <p>(-) Tiền ứng đối trừ: <b className="text-amber-400">-{formatMoney(statementEmployee.totalAdvance)}</b></p>
                   <p>(+/-) Thưởng phạt: <b>{formatMoney(statementEmployee.adjustmentTotal)}</b></p>
                 </div>

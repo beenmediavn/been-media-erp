@@ -4,6 +4,7 @@ import { copyJobText, formatDayJobCopy, formatFullJobCopy } from "@/lib/job-copy
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import ContactVisibilityReview from "../components/ContactVisibilityReview";
 import MainLayout from "../components/layout/MainLayout";
 import MoneyInput from "../components/MoneyInput";
 import { supabase } from "@/lib/supabase";
@@ -495,6 +496,7 @@ export default function AdminSchedulePage() {
         <div className="mb-4 flex items-center justify-between gap-3">
           <div>
             <h1 className="text-2xl font-bold text-slate-900 sm:text-3xl">Lịch công việc</h1>
+            <div className="mt-2"><ContactVisibilityReview onChanged={()=>{scheduleMemory.clear();void load();}} /></div>
             <p className="text-sm bm-muted">Bấm một ngày → xem Job → tạo Job trực tiếp tại đây, không chuyển sang trang Job / Booking.</p>
           </div>
           <button onClick={startQuick} className="flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-3 font-bold text-white shadow-sm">

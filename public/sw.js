@@ -1,4 +1,4 @@
-const CACHE = "been-erp-v8-3-6-offline";
+const CACHE = "been-erp-v8-3-13-offline";
 const STATIC = ["/manifest.webmanifest", "/offline.html", "/icons/icon-192.png", "/icons/icon-512.png"];
 
 self.addEventListener("install", (event) => {
