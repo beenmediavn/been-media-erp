@@ -2,7 +2,7 @@
 
 import { copyJobText, formatDayJobCopy, formatFullJobCopy } from "@/lib/job-copy";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import MainLayout from "../components/layout/MainLayout";
 import { supabase } from "@/lib/supabase";
 import MoneyInput from "../components/MoneyInput";
@@ -147,6 +147,7 @@ export default function AdminJobPage() {
   const [days, setDays] = useState<any[]>([makeDay()]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const savingJob = useRef(false);
   const [search, setSearch] = useState("");
   const [statusTab, setStatusTab] = useState<"all" | "completed" | "upcoming" | "incomplete" | "paid" | "unpaid">("all");
   const [filterYear, setFilterYear] = useState(new Date().getFullYear());
@@ -484,7 +485,7 @@ export default function AdminJobPage() {
   }
 
   async function saveJob() {
-    if (saving) return;
+    if (savingJob.current) return;
 
     if (!customerForm.customer_id && !customerForm.full_name.trim()) {
       alert("Vui lòng chọn khách hàng hoặc nhập tên khách mới");
@@ -511,6 +512,7 @@ export default function AdminJobPage() {
     );
     if (missingCrew.length && !window.confirm(`Job còn thiếu thợ:\n${missingCrew.join("\n")}\n\nAnh vẫn muốn lưu Job để phân công sau?`)) return;
 
+    savingJob.current = true;
     setSaving(true);
     try {
       let customerId = customerForm.customer_id;
@@ -684,6 +686,7 @@ export default function AdminJobPage() {
     } catch (error: any) {
       alert(error.message || "Lỗi lưu Job");
     } finally {
+      savingJob.current = false;
       setSaving(false);
     }
   }
@@ -1577,38 +1580,51 @@ function JobForm(props: any) {
 function JobDetail({ job, onClose, onEdit, onDelete, onReload }: any) {
   const days = job.job_days || [];
   const statusInfo = getJobDetailedStatus(job);
-  const total = Number(job.total_price || 0) + Number(job.extra_fee || 0);
+  const total = Number(job.total_price || 0);
   const deposit = Number(job.deposit || 0);
-  const debt = total - deposit;
+  const debt = Number(job.debt ?? total - deposit);
 
   const [showPayModal, setShowPayModal] = useState(false);
   const [payAmount, setPayAmount] = useState(debt > 0 ? debt : 0);
   const [payNote, setPayNote] = useState("Thanh toán bổ sung");
+  const [payDate, setPayDate] = useState(() => new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Ho_Chi_Minh" }));
+  const [paying, setPaying] = useState(false);
+  const paymentInFlight = useRef(false);
+  const paymentRequest = useRef<string | null>(null);
 
   const [showExtraModal, setShowExtraModal] = useState(false);
   const [extraAmount, setExtraAmount] = useState(0);
   const [extraNote, setExtraNote] = useState("");
 
   const handlePayMore = async () => {
-    if (payAmount <= 0) return alert("Vui lòng nhập số tiền thanh toán");
-    const newDeposit = deposit + Number(payAmount);
-    const newDebt = total - newDeposit;
+    if (paymentInFlight.current) return;
+    if (!Number.isFinite(payAmount) || payAmount <= 0 || !payDate) {
+      return alert("Vui lòng nhập số tiền và ngày thanh toán");
+    }
 
-    const { error } = await supabase.from("jobs").update({
-      deposit: newDeposit,
-      debt: newDebt,
-      status: newDebt <= 0 ? "Hoàn thành" : job.status
-    }).eq("id", job.id);
-
-    if (error) return alert(error.message);
-
-    await supabase.from("customer_payments").insert([
-      { customer_id: job.customer_id, job_id: job.id, amount: payAmount, method: "Tiền mặt/Chuyển khoản", note: payNote }
-    ]);
-
-    alert("Ghi nhận thanh toán thành công!");
-    setShowPayModal(false);
-    onReload();
+    paymentInFlight.current = true;
+    setPaying(true);
+    try {
+      paymentRequest.current ??= crypto.randomUUID();
+      const { error } = await supabase.rpc("record_job_customer_payment", {
+        p_job_id: job.id,
+        p_amount: payAmount,
+        p_payment_date: payDate,
+        p_note: payNote,
+        p_request_id: paymentRequest.current,
+        p_expected_deposit: deposit,
+      });
+      if (error) throw error;
+      paymentRequest.current = null;
+      setShowPayModal(false);
+      onReload();
+      alert("Ghi nhận thanh toán thành công!");
+    } catch (error: any) {
+      alert(error.message || "Chưa xác nhận được khoản thu. Bấm lại để kiểm tra cùng giao dịch.");
+    } finally {
+      paymentInFlight.current = false;
+      setPaying(false);
+    }
   };
 
   const handleAddExtraFee = async () => {
@@ -1788,6 +1804,7 @@ function JobDetail({ job, onClose, onEdit, onDelete, onReload }: any) {
                 <label className="text-xs text-slate-600 block mb-1">Số tiền thanh toán thêm</label>
                 <MoneyInput
                   className="w-full border p-2.5 rounded-xl font-bold text-emerald-600 text-sm"
+                  disabled={paying}
                   value={payAmount}
                   onChange={(v: number) => setPayAmount(v)}
                 />
@@ -1796,13 +1813,21 @@ function JobDetail({ job, onClose, onEdit, onDelete, onReload }: any) {
                 <label className="text-xs text-slate-600 block mb-1">Nội dung / Ghi chú</label>
                 <input
                   className="w-full border p-2.5 rounded-xl text-xs"
+                  disabled={paying}
                   value={payNote}
                   onChange={(e) => setPayNote(e.target.value)}
                   placeholder="Thanh toán đợt 2..."
                 />
               </div>
+              <label className="block text-xs font-semibold">
+                Ngày thanh toán
+                <input type="date" value={payDate} disabled={paying}
+                  onChange={(e) => setPayDate(e.target.value)}
+                  className="mt-1 block w-full rounded-xl border px-3 py-2" />
+              </label>
               <div className="flex justify-end gap-2 pt-2">
                 <button
+                  disabled={paying}
                   onClick={() => setShowPayModal(false)}
                   className="px-4 py-2 border rounded-xl text-xs font-semibold"
                 >
@@ -1810,9 +1835,10 @@ function JobDetail({ job, onClose, onEdit, onDelete, onReload }: any) {
                 </button>
                 <button
                   onClick={handlePayMore}
+                  disabled={paying}
                   className="px-4 py-2 bg-emerald-600 text-white rounded-xl text-xs font-bold hover:bg-emerald-700"
                 >
-                  Xác nhận thu tiền
+                  {paying ? "Đang ghi nhận..." : "Xác nhận thu tiền"}
                 </button>
               </div>
             </div>

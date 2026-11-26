@@ -7,6 +7,8 @@ import Link from "next/link";
 import ContactVisibilityReview from "../components/ContactVisibilityReview";
 import MainLayout from "../components/layout/MainLayout";
 import MoneyInput from "../components/MoneyInput";
+import { fetchAll } from "@/lib/fetch-all";
+import { lastShootingDates } from "@/lib/job-financial-period";
 import { supabase } from "@/lib/supabase";
 import { ChevronLeft, ChevronRight, MapPin, Users, Clock3, Wallet, Plus, X, Save } from "lucide-react";
 import { lunarShortFromISO } from "@/lib/lunar";
@@ -18,7 +20,8 @@ import { formatDateVN } from "@/lib/date-vn";
 
 import { getSession } from "@/lib/auth";
 
-const scheduleMemory = new Map<string, { days: any[]; reserves: any[] }>();
+type ScheduleCache = { days: any[]; reserves: any[]; closingDates: Record<string, string> };
+const scheduleMemory = new Map<string, ScheduleCache>();
 const money = (v: any) => Number(v || 0).toLocaleString("vi-VN") + " đ";
 const pad = (n: number) => String(n).padStart(2, "0");
 const dateText = (y: number, m: number, d: number) => `${y}-${pad(m + 1)}-${pad(d)}`;
@@ -81,6 +84,7 @@ export default function AdminSchedulePage() {
   const [employees, setEmployees] = useState<any[]>([]);
   const [openQuick, setOpenQuick] = useState(false);
   const [saving, setSaving] = useState(false);
+  const savingQuick = useRef(false);
   const [quick, setQuick] = useState<any>(() => initialQuick(selected));
   const [offlineDrafts, setOfflineDrafts] = useState<Record<string, any>>({});
 
@@ -96,7 +100,8 @@ export default function AdminSchedulePage() {
   const [reserveRefresh, setReserveRefresh] = useState(0);
   const [loadError, setLoadError] = useState("");
   const [detailLoading, setDetailLoading] = useState(false);
-  const cacheKey = `admin-schedule-v2:${getSession()?.id || "anonymous"}:${year}-${pad(month + 1)}`;
+  const [closingDates, setClosingDates] = useState<Record<string, string>>({});
+  const cacheKey = `admin-schedule-v3:${getSession()?.id || "anonymous"}:${year}-${pad(month + 1)}`;
   const monthStart = dateText(year, month, 1);
   const monthEnd = dateText(year, month, new Date(year, month + 1, 0).getDate());
 
@@ -104,9 +109,10 @@ export default function AdminSchedulePage() {
     const version = ++requestVersion.current;
     const isCurrent = () => requestVersion.current === version;
     let hasCache = false;
-    const apply = (value: { days: any[]; reserves: any[] }) => {
+    const apply = (value: ScheduleCache) => {
       if (!isCurrent()) return;
       setDays(value.days);
+      setClosingDates(value.closingDates);
       setReserves(value.reserves);
       setLoading(false);
       hasCache = true;
@@ -114,7 +120,7 @@ export default function AdminSchedulePage() {
     setLoadError("");
     const memory = scheduleMemory.get(cacheKey);
     if (memory) apply(memory);
-    else { setDays([]); setReserves([]); setLoading(true); }
+    else { setDays([]); setClosingDates({}); setReserves([]); setLoading(true); }
     // Read cached month immediately while fresh data is fetched independently.
     let networkFinished = false;
     let networkFailed = false;
@@ -122,14 +128,26 @@ export default function AdminSchedulePage() {
       if ((!networkFinished || networkFailed) && !hasCache && cached?.data) apply(cached.data);
     }).catch(() => {});
     try {
-      const { data, error } = await supabase.from("job_days")
+      const { data, error } = await fetchAll(supabase.from("job_days")
         .select("id,job_id,shooting_date,start_time,end_time,location,note,jobs!inner(id,event_name,customer_name,service,total_price,deposit,debt,status,location,deleted_at),job_assignments(id,role,client_requested,employees(id,full_name))")
         .gte("shooting_date", monthStart).lte("shooting_date", monthEnd)
-        .is("jobs.deleted_at", null).order("shooting_date", { ascending: true });
+        .is("jobs.deleted_at", null).order("shooting_date", { ascending: true }));
       if (error) throw error;
-      networkFinished = true;
       if (!isCurrent()) return;
-      const value = { days: (data || []).filter((d: any) => d.jobs && !d.jobs.deleted_at), reserves: reserveMemory.current.get(cacheKey) || scheduleMemory.get(cacheKey)?.reserves || [] };
+      const visibleDays = data.filter(d => d.jobs && !d.jobs.deleted_at);
+      const jobIds = Array.from(new Set<string>(visibleDays.map(day => day.job_id)));
+      const allJobDays = [];
+      for (let i = 0; i < jobIds.length; i += 100) {
+        const result = await fetchAll(supabase.from("job_days")
+          .select("id,job_id,shooting_date")
+          .in("job_id", jobIds.slice(i, i + 100))
+          .gt("shooting_date", monthEnd));
+        if (result.error) throw result.error;
+        if (!isCurrent()) return;
+        allJobDays.push(...result.data);
+      }
+      networkFinished = true;
+      const value = { days: visibleDays, closingDates: Object.fromEntries(lastShootingDates([...visibleDays, ...allJobDays])), reserves: reserveMemory.current.get(cacheKey) || scheduleMemory.get(cacheKey)?.reserves || [] };
       scheduleMemory.set(cacheKey, value);
       apply(value);
       void setOfflineCache(cacheKey, value).catch(() => {});
@@ -246,10 +264,12 @@ export default function AdminSchedulePage() {
   }
 
   async function saveQuick() {
-    if (saving) return;
+    if (savingQuick.current) return;
     if (!quick.event_name.trim()) return alert("Vui lòng nhập tên sự kiện / tên dâu rể");
     if (!quick.full_name.trim() && !quick.customer_id) return alert("Vui lòng chọn hoặc nhập khách hàng");
 
+    savingQuick.current = true;
+    setSaving(true);
     if (typeof navigator !== "undefined" && !navigator.onLine) {
       const customerForm = {
         customer_id: quick.customer_id,
@@ -316,11 +336,12 @@ export default function AdminSchedulePage() {
       } catch (e: any) {
         persistDraft(selected, quick);
         alert(e?.message || "Không lưu được Job offline");
+      } finally {
+        savingQuick.current = false;
+        setSaving(false);
       }
       return;
     }
-
-    setSaving(true);
     let createdJobId = "";
     try {
       let customerId = quick.customer_id;
@@ -436,6 +457,7 @@ export default function AdminSchedulePage() {
       persistDraft(selected, quick);
       alert((e.message || "Không tạo được Job") + "\nBản nháp đã được giữ lại trên thiết bị.");
     } finally {
+      savingQuick.current = false;
       setSaving(false);
     }
   }
@@ -460,7 +482,7 @@ export default function AdminSchedulePage() {
 
   const selectedJobs = jobsByDate[selected] || [];
   const selectedReserves = reserves.filter((r: any) => r.reserve_date === selected);
-  const uniqueMonthJobs = Array.from(new Map(monthRows.filter((r) => r.jobs?.id).map((r) => [String(r.jobs.id), r.jobs])).values());
+  const uniqueMonthJobs = Array.from(new Map(monthRows.filter((r) => r.jobs?.id && closingDates[r.job_id]?.startsWith(monthPrefix)).map((r) => [String(r.jobs.id), r.jobs])).values());
   const monthRevenue = uniqueMonthJobs.reduce((s: any, j: any) => s + Number(j?.total_price || 0), 0);
   const activeDates = new Set(monthRows.map((r) => r.shooting_date)).size;
 
