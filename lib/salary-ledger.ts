@@ -1,3 +1,5 @@
+import { salaryPaymentRecords } from "./salary-cash-flow";
+
 // One all-time ledger; month filters are applied only after allocation.
 export const vnToday = (now = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
 export function workTime(date?: string, time?: string) {
@@ -30,7 +32,7 @@ export function salaryLedger(employeeId: string, assignments: any[], posts: any[
   for (const a of adj.filter(a=>Number(a.amount)>0)) entries.push({key:`adjustment:${a.id}`,id:a.id,date:a.adjustment_date,title:a.note || 'Thưởng / phát sinh',role:'Thưởng / phát sinh',kind:'adjustment',amount:Number(a.amount),paid:0,remaining:0,job_id:a.job_id,raw:a});
   entries.sort((a,b)=>a.date.localeCompare(b.date)||a.key.localeCompare(b.key));
   for (const e of entries) e.remaining = Math.max(e.amount,0);
-  const pay = payments.filter(p=>p.employee_id===employeeId).sort((a,b)=>String(a.payment_date).localeCompare(String(b.payment_date))||String(a.created_at||a.id).localeCompare(String(b.created_at||b.id)));
+  const pay = salaryPaymentRecords(payments.filter(p=>p.employee_id===employeeId)).sort((a,b)=>String(a.payment_date).localeCompare(String(b.payment_date))||String(a.created_at||a.id).localeCompare(String(b.created_at||b.id)));
   let legacyCredit = advances.filter(a=>a.employee_id===employeeId).reduce((s,a)=>s+Number(a.amount||0),0) - adj.filter(a=>Number(a.amount)<0).reduce((s,a)=>s+Number(a.amount),0);
   // Explicit allocations reserve their own sessions before old unlinked transactions.
   for (const p of pay) {

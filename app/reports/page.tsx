@@ -2,9 +2,10 @@
 
 import { useEffect, useMemo, useState } from "react";
 import MainLayout from "../components/layout/MainLayout";
+import { expenseCashFlow } from "@/lib/salary-cash-flow";
 import { salaryLedger } from "@/lib/salary-ledger";
 import Link from "next/link";
-import { lastShootingDates, repeatedPaymentIds } from "@/lib/job-financial-period";
+import { lastShootingDates, reconcileReportPayments } from "@/lib/job-financial-period";
 import { fetchAll } from "@/lib/fetch-all";
 import { supabase } from "@/lib/supabase";
 
@@ -21,14 +22,17 @@ export default function ReportsPage(){
  const prefix=month==="all"?`${year}-`:`${year}-${String(month).padStart(2,"0")}`;
  const inPeriod=(v:any)=>String(v||"").startsWith(prefix);
  const closingDates = useMemo(() => lastShootingDates(days), [days]);
- const payments = useMemo(() => Array.from(new Map(paymentRecords.map(p => [p.id, p])).values()), [paymentRecords]);
- const repeatedIds = useMemo(() => repeatedPaymentIds(payments), [payments]);
+ const { payments, excluded } = useMemo(() => reconcileReportPayments(paymentRecords), [paymentRecords]);
+ const excludedInPeriod = excluded.filter(p => inPeriod(p.payment_date));
+ const excludedAmount = excludedInPeriod.reduce((sum, p) => sum + Number(p.amount), 0);
  const periodJobs=jobs.filter(j=>inPeriod(closingDates.get(j.id)));
  const revenue=periodJobs.reduce((s,j)=>s+Number(j.total_price||0),0);
  const customerCollected=payments.filter(p=>inPeriod(p.payment_date)).reduce((s,p)=>s+Number(p.amount||0),0);
  const otherIncome=tx.filter(t=>t.transaction_type==="income"&&t.source_type!=="customer_payment"&&inPeriod(t.transaction_date)).reduce((s,t)=>s+Number(t.amount||0),0);
- const operatingExpense=tx.filter(t=>t.transaction_type==="expense"&&!String(t.source_type||"").startsWith("salary_")&&inPeriod(t.transaction_date)).reduce((s,t)=>s+Number(t.amount||0),0);
- const salaryPaid=salaryPayments.filter(p=>inPeriod(p.payment_date)).reduce((s,p)=>s+Number(p.amount||0),0)+advances.filter(p=>inPeriod(p.advance_date)).reduce((s,p)=>s+Number(p.amount||0),0);
+ const cashExpenses = useMemo(() => expenseCashFlow(tx, salaryPayments, advances), [tx, salaryPayments, advances]);
+ const operatingExpense = cashExpenses.operating.filter(t => inPeriod(t.transaction_date)).reduce((sum, t) => sum + Number(t.amount || 0), 0);
+ const salaryPaid = cashExpenses.salary.filter(p => inPeriod(p.date)).reduce((sum, p) => sum + Number(p.amount || 0), 0)
+   + cashExpenses.salaryFinanceOnly.filter(t => inPeriod(t.transaction_date)).reduce((sum, t) => sum + Number(t.amount || 0), 0);
  const customerDebt=periodJobs.reduce((s,j)=>s+Math.max(Number(j.debt||0),0),0);
  const enriched=assignments.map(a=>({...a,jobs:jobs.find(j=>j.id===a.job_id),job_days:days.find(d=>d.id===a.job_day_id)}));
  const ledgers=employees.map(e=>({...e,ledger:salaryLedger(e.id,enriched,posts,adjustments,advances,salaryPayments)}));
@@ -36,14 +40,27 @@ export default function ReportsPage(){
  const salaryGenerated=periodEntries.reduce((s,e)=>s+e.amount,0)+adjustments.filter(a=>Number(a.amount)<0&&inPeriod(a.adjustment_date)&&ledgers.some(e=>e.ledger.adjustments.some((x:any)=>x.id===a.id))).reduce((s,a)=>s+Number(a.amount),0);
  const salaryDue=periodEntries.reduce((s,e)=>s+e.remaining,0);
  const totalCashIn=customerCollected+otherIncome,totalCashOut=operatingExpense+salaryPaid,netCash=totalCashIn-totalCashOut,estimatedProfit=revenue+otherIncome-operatingExpense-salaryGenerated;
- const monthly=Array.from({length:12},(_,i)=>{const p=`${year}-${String(i+1).padStart(2,"0")}`;const js=jobs.filter(j=>closingDates.get(j.id)?.startsWith(p));return {m:i+1,revenue:js.reduce((s,j)=>s+Number(j.total_price||0),0),collected:payments.filter(x=>String(x.payment_date||"").startsWith(p)).reduce((s,x)=>s+Number(x.amount||0),0),debt:js.reduce((s,j)=>s+Math.max(Number(j.debt||0),0),0),expense:tx.filter(x=>x.transaction_type==="expense"&&!String(x.source_type||"").startsWith("salary_")&&String(x.transaction_date||"").startsWith(p)).reduce((s,x)=>s+Number(x.amount||0),0)};});
+ const monthly=Array.from({length:12},(_,i)=>{const p=`${year}-${String(i+1).padStart(2,"0")}`;const js=jobs.filter(j=>closingDates.get(j.id)?.startsWith(p));return {m:i+1,revenue:js.reduce((s,j)=>s+Number(j.total_price||0),0),collected:payments.filter(x=>String(x.payment_date||"").startsWith(p)).reduce((s,x)=>s+Number(x.amount||0),0),debt:js.reduce((s,j)=>s+Math.max(Number(j.debt||0),0),0),expense:cashExpenses.operating.filter(x=>String(x.transaction_date||"").startsWith(p)).reduce((s,x)=>s+Number(x.amount||0),0)};});
  type DetailRow={id:string;label:string;date?:string;amount:number;href?:string};
  const jobRows:DetailRow[]=periodJobs.map(j=>({id:j.id,date:closingDates.get(j.id),label:`${j.customer_name||''} • ${j.event_name||j.job_code||''}`,amount:Number(j.total_price||0),href:'/job?open='+j.id}));
  const debtRows:DetailRow[]=periodJobs.filter(j=>Number(j.debt)>0).map(j=>({id:j.id,date:closingDates.get(j.id),label:`${j.customer_name||''} • ${j.event_name||j.job_code||''} • Đã thu: ${money(Number(j.total_price||0)-Number(j.debt||0))}`,amount:Number(j.debt),href:'/job?open='+j.id}));
- const collectedRows:DetailRow[]=payments.filter(p=>inPeriod(p.payment_date)).map(p=>({id:p.id,date:p.payment_date,label:[jobs.find(j=>j.id===p.job_id)?.event_name||'Thu khách',p.payment_type,p.note,repeatedIds.has(p.id)?'Trùng ngày và số tiền — cần đối chiếu':null].filter(Boolean).join(' • '),amount:Number(p.amount),href:p.job_id?'/job?open='+p.job_id:undefined}));
+ const collectedRows:DetailRow[]=payments.filter(p=>inPeriod(p.payment_date)).map(p=>({id:p.id,date:p.payment_date,label:[jobs.find(j=>j.id===p.job_id)?.event_name||'Thu khách',p.payment_type,p.note].filter(Boolean).join(' • '),amount:Number(p.amount),href:p.job_id?'/job?open='+p.job_id:undefined}));
  const otherRows:DetailRow[]=tx.filter(t=>t.transaction_type==='income'&&t.source_type!=='customer_payment'&&inPeriod(t.transaction_date)).map(t=>({id:t.id,date:t.transaction_date,label:t.description||t.category||'Thu khác',amount:Number(t.amount)}));
- const expenseRows:DetailRow[]=tx.filter(t=>t.transaction_type==='expense'&&!String(t.source_type||'').startsWith('salary_')&&inPeriod(t.transaction_date)).map(t=>({id:t.id,date:t.transaction_date,label:t.description||t.category||'Chi phí',amount:Number(t.amount)}));
- const paidRows:DetailRow[]=[...salaryPayments.filter(p=>inPeriod(p.payment_date)).map(p=>({...p,date:p.payment_date,type:'Thanh toán'})),...advances.filter(p=>inPeriod(p.advance_date)).map(p=>({...p,date:p.advance_date,type:'Tạm ứng'}))].map(p=>({id:p.type+p.id,date:p.date,label:`${employees.find(e=>e.id===p.employee_id)?.full_name||'Nhân sự'} • ${p.type} • ${p.note||''}`,amount:Number(p.amount),href:'/salary'}));
+ const expenseRows:DetailRow[]=cashExpenses.operating.filter(t=>inPeriod(t.transaction_date)).map(t=>({id:t.id,date:t.transaction_date,label:t.description||t.category||'Chi phí',amount:Number(t.amount)}));
+ const paidRows: DetailRow[] = [
+   ...cashExpenses.salary.filter(p => inPeriod(p.date)).map(p => ({
+     id: p.source + p.id,
+     date: p.date,
+     label: [employees.find(e => e.id === p.employee_id)?.full_name || 'Nhân sự', p.type,
+       p.allocations?.length ? `${p.allocations.length} khoản công` : p.note].filter(Boolean).join(' • '),
+     amount: Number(p.amount),
+     href: '/salary',
+   })),
+   ...cashExpenses.salaryFinanceOnly.filter(t => inPeriod(t.transaction_date)).map(t => ({
+     id: t.id, date: t.transaction_date, label: t.description || t.category || 'Chi lương',
+     amount: Number(t.amount), href: '/salary',
+   })),
+ ];
  const generatedRows:DetailRow[]=periodEntries.map(e=>({id:e.key,date:e.date,label:`${e.employee} • ${e.title} • ${e.role}`,amount:e.amount,href:'/salary'}));
  const adjustmentRows:DetailRow[]=adjustments.filter(a=>Number(a.amount)<0&&inPeriod(a.adjustment_date)&&ledgers.some(e=>e.ledger.adjustments.some((x:any)=>x.id===a.id))).map(a=>({id:a.id,date:a.adjustment_date,label:a.note||'Khấu trừ',amount:Number(a.amount)}));
  const negate=(rows:DetailRow[])=>rows.map(r=>({...r,amount:-r.amount}));
@@ -52,7 +69,7 @@ export default function ReportsPage(){
  <div className="grid grid-cols-2 gap-3 lg:grid-cols-4"><Card onClick={()=>setDetail("Tổng giá trị job")} t="Tổng giá trị job" v={money(revenue)}/><Card onClick={()=>setDetail("Đã thu khách")} t="Đã thu khách" v={money(customerCollected)} tone="green"/><Card onClick={()=>setDetail("Khách còn nợ")} t="Khách còn nợ" v={money(customerDebt)} tone="red" note="Tiền khách chưa thanh toán cho BEEN MEDIA"/><Card onClick={()=>setDetail("Cần trả thợ")} t="Cần trả thợ" v={money(salaryDue)} tone="orange"/><Card onClick={()=>setDetail("Thu khác")} t="Thu khác" v={money(otherIncome)} tone="green"/><Card onClick={()=>setDetail("Chi phí hoạt động")} t="Chi phí hoạt động" v={money(operatingExpense)} tone="red" note="Thiết bị, xăng xe, quảng cáo, ăn uống... không gồm lương thợ"/><Card onClick={()=>setDetail("Đã trả/ứng thợ")} t="Đã trả/ứng thợ" v={money(salaryPaid)} tone="orange"/><Card onClick={()=>setDetail("Lợi nhuận dự kiến")} t="Lợi nhuận dự kiến" v={money(estimatedProfit)} tone={estimatedProfit>=0?"blue":"red"}/></div>
  <div className="mt-5 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm"><p className="text-sm font-semibold text-slate-700">Dòng tiền thực trong kỳ</p><div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3"><button onClick={()=>setDetail("Tiền vào")} className="rounded-2xl bg-emerald-50 p-4 text-left"><p className="text-xs font-medium text-emerald-800">Tiền vào</p><p className="mt-1 text-lg font-bold text-emerald-700">{money(totalCashIn)}</p></button><button onClick={()=>setDetail("Tiền ra")} className="rounded-2xl bg-orange-50 p-4 text-left"><p className="text-xs font-medium text-orange-800">Tiền ra</p><p className="mt-1 text-lg font-bold text-orange-700">{money(totalCashOut)}</p></button><button onClick={()=>setDetail("Còn lại")} className="rounded-2xl bg-blue-50 p-4 text-left"><p className="text-xs font-medium text-blue-800">Còn lại</p><p className={`mt-1 text-lg font-bold ${netCash>=0?"text-blue-700":"text-red-700"}`}>{money(netCash)}</p></button></div></div>
  {month==="all"&&<div className="mt-5 overflow-x-auto rounded-3xl bg-white p-4 shadow"><table className="w-full min-w-[760px]"><thead><tr className="border-b bg-slate-50"><th className="p-3 text-left">Tháng</th><th className="p-3 text-right">Doanh thu</th><th className="p-3 text-right">Đã thu</th><th className="p-3 text-right">Còn nợ</th><th className="p-3 text-right">Chi phí hoạt động</th></tr></thead><tbody>{monthly.map(r=><tr key={r.m} className="border-b"><td className="p-3 font-bold">Tháng {r.m}</td><td className="p-3 text-right">{money(r.revenue)}</td><td className="p-3 text-right text-emerald-700">{money(r.collected)}</td><td className="p-3 text-right text-red-600">{money(r.debt)}</td><td className="p-3 text-right">{money(r.expense)}</td></tr>)}</tbody></table></div>}
- {detail&&<div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/50 p-3"><section role="dialog" aria-modal="true" aria-label={detail} className="flex max-h-[90vh] w-full max-w-4xl flex-col rounded-2xl bg-white p-5"><header className="flex justify-between border-b pb-3"><div><h2 className="text-xl font-bold">{detail}</h2><p className="text-sm text-slate-500">{month==='all'?'Cả năm '+year:`Tháng ${month}/${year}`} • Chỉ các khoản thuộc thống kê đã chọn</p></div><button aria-label="Đóng chi tiết" onClick={()=>setDetail(null)} className="rounded border px-3">✕</button></header><div className="overflow-auto"><table className="w-full text-sm"><thead><tr className="text-left"><th className="p-3">Ngày</th><th>Nội dung</th><th className="text-right">Số tiền</th></tr></thead><tbody>{(details[detail]||[]).map((r,i)=><tr key={r.id+'-'+i} className="border-t"><td className="p-3 whitespace-nowrap">{r.date||'Trong kỳ'}</td><td className="p-2">{r.href?<Link className="text-blue-700 underline" href={r.href}>{r.label}</Link>:r.label}</td><td className="p-2 text-right font-bold">{money(r.amount)}</td></tr>)}</tbody></table>{!details[detail]?.length&&<p className="p-5 text-slate-500">Không có khoản nào.</p>}</div><footer className="flex justify-between border-t pt-3"><b>Tổng: {money((details[detail]||[]).reduce((s,r)=>s+r.amount,0))}</b><button onClick={()=>setDetail(null)} className="rounded border px-4 py-2">Đóng</button></footer></section></div>}
+ {detail&&<div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/50 p-3"><section role="dialog" aria-modal="true" aria-label={detail} className="flex max-h-[90vh] w-full max-w-4xl flex-col rounded-2xl bg-white p-5"><header className="flex justify-between border-b pb-3"><div><h2 className="text-xl font-bold">{detail}</h2><p className="text-sm text-slate-500">{month==='all'?'Cả năm '+year:`Tháng ${month}/${year}`} • Chỉ các khoản thuộc thống kê đã chọn</p></div><button aria-label="Đóng chi tiết" onClick={()=>setDetail(null)} className="rounded border px-3">✕</button></header>{(detail === "Tiền vào" || detail === "Đã thu khách" || detail === "Còn lại") && excludedInPeriod.length > 0 && <p className="my-2 text-sm text-slate-600">Đã loại {excludedInPeriod.length} dòng thu cũ trùng thông tin khỏi tổng ({money(excludedAmount)}).</p>}<div className="overflow-auto"><table className="w-full text-sm"><thead><tr className="text-left"><th className="p-3">Ngày</th><th>Nội dung</th><th className="text-right">Số tiền</th></tr></thead><tbody>{(details[detail]||[]).map((r,i)=><tr key={r.id+'-'+i} className="border-t"><td className="p-3 whitespace-nowrap">{r.date||'Trong kỳ'}</td><td className="p-2">{r.href?<Link className="text-blue-700 underline" href={r.href}>{r.label}</Link>:r.label}</td><td className="p-2 text-right font-bold">{money(r.amount)}</td></tr>)}</tbody></table>{!details[detail]?.length&&<p className="p-5 text-slate-500">Không có khoản nào.</p>}</div><footer className="flex justify-between border-t pt-3"><b>Tổng: {money((details[detail]||[]).reduce((s,r)=>s+r.amount,0))}</b><button onClick={()=>setDetail(null)} className="rounded border px-4 py-2">Đóng</button></footer></section></div>}
  </div></MainLayout>;
 }
 function Card({t,v,tone="",note="",onClick}:{t:string,v:string,tone?:string,note?:string,onClick:()=>void}){const c=tone==="green"?"text-emerald-700":tone==="red"?"text-red-600":tone==="orange"?"text-orange-600":tone==="blue"?"text-blue-700":"text-slate-900";return <button onClick={onClick} className="rounded-3xl bg-white p-4 text-left shadow-sm ring-1 ring-slate-100 hover:ring-blue-400 focus:ring-blue-500"><p className="text-xs text-slate-500">{t}</p><p className={`mt-2 text-lg font-bold ${c}`}>{v}</p>{note&&<p className="mt-1 text-[11px] leading-4 text-slate-400">{note}</p>}</button>}

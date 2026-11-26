@@ -6,6 +6,7 @@ import { lastShootingDates } from "@/lib/job-financial-period";
 import { fetchAll } from "@/lib/fetch-all";
 import { supabase } from "@/lib/supabase";
 import { CalendarDays,Wallet,Users,CircleDollarSign,BellRing,AlertTriangle,ChevronRight,Plus,ReceiptText,UserRound,BarChart3 } from "lucide-react";
+import { expenseCashFlow } from "@/lib/salary-cash-flow";
 import { salaryLedger } from "@/lib/salary-ledger";
 import { formatDateVN } from "@/lib/date-vn";
 
@@ -40,9 +41,13 @@ export default function AdminDashboard(){
  const debt=debtJobs.reduce((s,j)=>s+Math.max(Number(j.debt||0),0),0);
  const payableAssignments=assignments.filter((a:any)=>statusDone(a.jobs?.status));
  const salaryDue=employees.reduce((sum,e)=>sum+salaryLedger(e.id,assignments,posts,adjustments,advances,salaryPayments).remaining,0);
- const monthExpense=transactions.filter(t=>t.transaction_type==="expense"&&String(t.transaction_date||"").startsWith(month)).reduce((s,t)=>s+Number(t.amount||0),0);
+ const cashExpenses = useMemo(() => expenseCashFlow(transactions, salaryPayments, advances), [transactions, salaryPayments, advances]);
+ const monthOperatingExpense = cashExpenses.operating.filter(t => t.transaction_date?.startsWith(month)).reduce((sum, t) => sum + Number(t.amount || 0), 0);
+ const monthExpense = monthOperatingExpense
+   + cashExpenses.salary.filter(t => t.date?.startsWith(month)).reduce((sum, t) => sum + Number(t.amount || 0), 0)
+   + cashExpenses.salaryFinanceOnly.filter(t => t.transaction_date?.startsWith(month)).reduce((sum, t) => sum + Number(t.amount || 0), 0);
  const monthIncome=transactions.filter(t=>t.transaction_type==="income"&&String(t.transaction_date||"").startsWith(month)).reduce((s,t)=>s+Number(t.amount||0),0);
- const monthProfit=Math.max(monthRevenue-monthExpense-assignments.filter(a=>String(a.job_days?.shooting_date||"").startsWith(month)).reduce((s,a)=>s+Number(a.salary_amount||0),0),0);
+ const monthProfit=Math.max(monthRevenue-monthOperatingExpense-assignments.filter(a=>String(a.job_days?.shooting_date||"").startsWith(month)).reduce((s,a)=>s+Number(a.salary_amount||0),0),0);
  const byMonth=Array.from({length:12},(_,i)=>{const pre=`${year}-${String(i+1).padStart(2,"0")}`;return jobs.filter(j=>closingDates.get(j.id)?.startsWith(pre)).reduce((s,j)=>s+Number(j.total_price||0),0)});
  const done=monthJobs.filter(j=>statusDone(j.status)).length;const upcoming=monthJobs.filter(j=>!statusDone(j.status)&&jobDays.some((d:any)=>d.job_id===j.id&&d.shooting_date>today)).length;const doing=Math.max(monthJobs.length-done-upcoming,0);
  const nextJobs=jobDays.filter(d=>d.shooting_date>=today).slice(0,5);
