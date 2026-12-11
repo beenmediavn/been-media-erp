@@ -23,6 +23,8 @@ const FILTERS: { key: SalaryFilter; label: string }[] = [
 
 export default function AdminSalaryPage() {
   const [employees, setEmployees] = useState<any[]>([]);
+  const [attendance, setAttendance] = useState<any[]>([]);
+  const [attendanceError, setAttendanceError] = useState("Đang tải chấm công…");
   const [assignments, setAssignments] = useState<any[]>([]);
   const [postProductions, setPostProductions] = useState<any[]>([]);
   const [advances, setAdvances] = useState<any[]>([]);
@@ -79,6 +81,9 @@ export default function AdminSalaryPage() {
     setAdvances(adv || []);
     setPayments(pay || []);
     setAdjustments(adj || []);
+    const result = await fetchAll(supabase.from("attendance_records").select("id,employee_id,assignment_id,job_id,job_day_id,check_in_at,check_out_at,check_in_customer_url,late_minutes,status"));
+    setAttendance(result.data || []);
+    setAttendanceError(result.error?.message || "");
   };
 
   useEffect(() => {
@@ -797,7 +802,7 @@ export default function AdminSalaryPage() {
               </div>
             </div>
 
-            <div className="overflow-auto flex-1 border rounded-xl p-3"><SalaryLedgerDetail ledger={selectedEmployee.ledger} employeeId={selectedEmployee.id} payments={payments} advances={advances} adjustments={adjustments} busy={busy} onPay={targets=>payEntries(selectedEmployee.id,targets)} /></div>
+            <div className="overflow-auto flex-1 border rounded-xl p-3"><SalaryLedgerDetail ledger={selectedEmployee.ledger} employeeId={selectedEmployee.id} payments={payments} advances={advances} adjustments={adjustments} assignments={assignments} attendance={attendance} attendanceError={attendanceError || loadError} busy={busy} onPay={targets=>payEntries(selectedEmployee.id,targets)} /></div>
 
             <div className="flex justify-end pt-3 mt-3 border-t">
               <button
