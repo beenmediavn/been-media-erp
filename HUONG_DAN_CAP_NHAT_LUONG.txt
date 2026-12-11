@@ -1,0 +1,10 @@
+BAN CAP NHAT HIEN THI LUONG - dua tren source 8.3.13
+Sua thu muc goc, khong sua BEEN_MEDIA_DEPLOY (ban cu).
+Mac dinh hien tat ca lich, ke ca 0 dong, da tra, chua den han.
+Thong ke cham cong dua tren attendance_records; thieu check-in khong tu ket luan vang mat.
+Trang thai absent chi hien neu database da co xac nhan; chua bo sung nut xac nhan vang mat.
+Giu nguyen cach tinh luong va phan bo thanh toan cu; khong tu dong tru luong theo cham cong.
+Khoan phat gan job/ngay co the hien canh bao tren nhieu ca cung job/ngay; tong tien chi tinh mot lan theo ledger.
+Khong can chay SQL moi cho ban nay neu bang attendance_records da ton tai.
+Kiem thu: node tests/salary-ledger.test.cjs va node tests/fetch-all.test.cjs da pass.
+Chua build Next.js do thieu dependencies offline; can build va thu tren staging truoc production.
