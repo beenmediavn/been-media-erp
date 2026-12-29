@@ -41,13 +41,13 @@ export const ROLE_PERMISSIONS: Record<AppRole, string[]> = {
   admin: [
     "dashboard", "customers", "schedule", "job", "employees", "attendance", "reserve",
     "payments", "cashflow", "salary", "drive", "reports", "chat",
-    "profile", "ai", "settings", "audit", "backup"
+    "profile", "ai", "settings", "audit", "backup", "receipt"
   ],
 
   // Điều phối / Sale: quản lý khách, lịch, job, thợ dự phòng; chỉ xem lương cá nhân.
   coordinator: [
     "dashboard", "customers", "schedule", "job", "attendance", "reserve",
-    "salary", "chat", "profile"
+    "salary", "chat", "profile", "receipt"
   ],
 
   // Thợ chụp: chỉ công việc được phân công + lương cá nhân + chat/hồ sơ.
@@ -68,7 +68,7 @@ export const ROLE_PERMISSIONS: Record<AppRole, string[]> = {
   // Kế toán: các phần tài chính + báo cáo + dữ liệu khách/job cần đối soát.
   accountant: [
     "dashboard", "customers", "job", "attendance", "payments", "cashflow",
-    "salary", "reports", "chat", "profile"
+    "salary", "reports", "chat", "profile", "receipt"
   ],
 
   // Chỉ xem: xem tổng quan, lịch và job; không có quyền quản trị.
