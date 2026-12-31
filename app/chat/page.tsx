@@ -45,8 +45,8 @@ function ChatApp({user}:{user:AppUser}){
   }
 
   async function loadMessages(roomId:string){
-    const {data}=await supabase.from("chat_messages").select("*").eq("room_id",roomId).order("created_at",{ascending:true}).limit(500);
-    setMessages(((data||[]) as Msg[]).filter(m=>!(m.hidden_for||[]).includes(user.id)));
+    const {data}=await supabase.from("chat_messages").select("*").eq("room_id",roomId).order("created_at",{ascending:false}).limit(500);
+    setMessages(((data||[]) as Msg[]).filter(m=>!(m.hidden_for||[]).includes(user.id)).reverse());
     setTimeout(()=>bottomRef.current?.scrollIntoView({behavior:"smooth"}),50);
   }
 

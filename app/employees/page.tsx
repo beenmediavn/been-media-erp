@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import MainLayout from "../components/layout/MainLayout";
+import { fetchSalaryPosts } from "@/lib/fetch-salary-posts";
 import { fetchAll } from "@/lib/fetch-all";
 import { supabase } from "@/lib/supabase";
 import MoneyInput from "../components/MoneyInput";
@@ -50,7 +51,7 @@ export default function EmployeesPage() {
     const { data: adj } = await fetchAll(supabase.from("salary_adjustments").select("*"));
 
     try {
-      const { data: postData } = await fetchAll(supabase.from("job_post_productions").select("*,jobs(event_name,customer_name,deleted_at)"));
+      const { data: postData } = await fetchSalaryPosts();
       setPostProductions(postData || []);
     } catch {
       setPostProductions([]);
@@ -121,8 +122,8 @@ export default function EmployeesPage() {
         totalJobsCount: empAssignmentsAll.length,
         assignedSalary: totalSalaryAssigned,
         earnedSalary: ledger.earned,
-        totalAdvance,
-        totalPaid,
+        totalAdvance:ledger.advanced,
+        totalPaid:ledger.paid,
         remain,
       };
     });
@@ -256,7 +257,7 @@ export default function EmployeesPage() {
             <p className="mt-1 text-xl font-black text-amber-600">{formatMoney(totalAdvanceAll)}</p>
           </div>
           <div className="rounded-2xl border border-rose-200 bg-rose-50/30 p-4 shadow-sm">
-            <p className="text-xs font-semibold text-rose-600">Còn phải trả (Job đã xong)</p>
+            <p className="text-xs font-semibold text-rose-600">Còn phải trả (chưa thưởng/phạt)</p>
             <p className="mt-1 text-xl font-black text-rose-600">{formatMoney(totalRemainAll)}</p>
           </div>
         </div>
@@ -281,7 +282,7 @@ export default function EmployeesPage() {
                 <th className="p-3.5 text-right">Lương phát sinh</th>
                 <th className="p-3.5 text-right">Đã ứng</th>
                 <th className="p-3.5 text-right">Đã thanh toán</th>
-                <th className="p-3.5 text-right">Còn phải trả</th>
+                <th className="p-3.5 text-right">Còn trả (chỉ lương Job)</th>
                 <th className="p-3.5 text-center">Thao tác</th>
               </tr>
             </thead>

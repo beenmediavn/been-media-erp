@@ -1,0 +1,58 @@
+BEEN MEDIA ERP — V8.3.14 — BẢNG LƯƠNG MINH BẠCH
+Ngày 31/12/2026
+
+A. CẬP NHẬT APP ĐANG CHẠY (KHÔNG TẠO DATABASE MỚI)
+1. Sao lưu dự án Supabase và lưu lại commit GitHub hiện tại để có thể đối chiếu/hoàn tác.
+2. Mở https://supabase.com/dashboard -> đúng dự án BEEN MEDIA -> SQL Editor -> New query.
+   Mở file UPDATE_SALARY_CLEAR_2026_12_31.sql, sao chép TOÀN BỘ nội dung và bấm Run.
+   Chỉ chạy file SQL mới này. KHÔNG chạy lại SUPABASE_SCHEMA.sql, các SQL cài mới cũ,
+   không xóa bảng/dữ liệu, không reset database.
+   Migration bổ sung cột/hàm/chỉ mục. Có thể chạy lại an toàn nếu lần trước đã thành công.
+   Nếu SQL báo lỗi, dừng chưa deploy app và gửi ảnh lỗi để kiểm tra.
+3. Giải nén ZIP. Thư mục been-media-erp-main là gốc mã nguồn cập nhật.
+   Trong GitHub Desktop, mở repo đang kết nối Vercel; chọn Show in Explorer.
+   Sao chép nội dung bên trong thư mục gốc mới vào thư mục repo; chọn Replace.
+   Không xóa .git hoặc thay đổi biến môi trường của dự án đang chạy.
+   Commit và Push origin lên nhánh Vercel đang triển khai.
+   Các thư mục BEEN_MEDIA_DEPLOY và bản lưu trong public là bản lịch sử đi kèm ZIP gốc;
+   KHÔNG dùng các thư mục con đó làm root Vercel.
+4. Vào https://vercel.com/dashboard, mở đúng project -> Deployments,
+   kiểm tra bản deploy mới thành công. Reload app; nếu PWA còn hiển thị giao diện cũ,
+   đóng rồi mở lại hoặc reload mạnh Ctrl+F5 trên PC.
+
+B. QUY TẮC TÍNH LƯƠNG
+- Mặc định Chỉ lương Job: công Job đã đủ điều kiện + hậu kỳ hoàn thành - tiền ứng - tiền trả.
+- Tất cả: công Job + hậu kỳ + thưởng/phát sinh dương - phạt/phát sinh âm - ứng - trả.
+- Không tự phân bổ tiền phạt, ứng, thanh toán chung vào các Job.
+- Các khoản thanh toán đã có allocations trong dữ liệu cũ giữ nguyên. Không đoán Job
+  nào đã được trả của giao dịch cũ không có allocations. Các Job đó hiển thị là
+  chưa trả đích danh, nhưng tổng quyết toán đã trừ tiền trả chung đúng một lần.
+- Chuyển chế độ chỉ thay đổi phép tính hiển thị, không tạo giao dịch và không thay đổi DB.
+- Tiền phạt chấm công hiển thị riêng, lưu lý do và ngày, tên Admin ghi nhận kể từ
+  bản này. Với giao dịch cũ thiếu thông tin, hiển thị "Không rõ" hoặc "Chưa có ghi chú".
+- Giao dịch thanh toán lương chung ghi nhận số tiền thực trả, không tự gắn Job. Nút
+  Trả Job này ghi đúng phân bổ Job đang chọn; tổng không cho vượt số dư đang xem.
+- Nếu đã trả hết số dư Tất cả mà Chỉ lương Job vẫn hiện phần phạt chưa tính, đó
+  là số dư giả định trước khấu trừ, không phải khoản cần trả lần nữa. App cảnh báo
+  khi muốn thanh toán vượt số dư chế độ Tất cả. Hãy đối chiếu trước khi xác nhận.
+- Tháng/năm: số dư đầu kỳ + phát sinh trong kỳ = số dư cuối kỳ; dư âm/dương chuyển kỳ sau.
+  Cột thanh toán đích danh của Job luôn là trạng thái hiện tại.
+- Sao kê sao chép đầy đủ tiền công gốc, mọi giao dịch và số dư. Gửi sao kê lưu nguyên
+  nội dung vào chat riêng Admin/nhân sự, không gửi nhầm vào nhóm.
+- Sửa/xóa giao dịch qua mã sửa/xóa hiện hành. Khoản trả đã gắn Job chỉ sửa ngày/ghi chú;
+  muốn đổi số tiền phải xóa khoản ghi sai rồi ghi nhận lại đúng khoản thực trả.
+- Các bản ghi thu chi cũ không có source_id không được tự đoán hoặc tự xóa; cần đối
+  chiếu riêng nếu sửa/xóa lịch sử cũ. Dữ liệu lịch sử không bị chuyển đổi tự động.
+- Hậu kỳ sử dụng bảng job_post_productions đang được app cũ truy vấn (nếu module tồn tại).
+
+C. KIỂM TRA SAU KHI DEPLOY (KHÔNG GHI GIAO DỊCH THẬT KHI CHƯA ĐỐI SOÁT)
+- Vào Lương nhân sự -> mở Trường ZIMY -> so sánh Chỉ lương Job và Tất cả.
+- Kiểm tra số tiền và lý do trên từng khoản phạt/chấm công; xem mục ứng/thanh toán.
+- Mở Sao kê, thử cả hai chế độ và Sao chép văn bản. Xác minh đúng kỳ/số dư.
+- Kiểm tra thợ mở Lương cá nhân thấy cùng công gốc, cùng lịch sử giao dịch.
+- Thử các thao tác ghi mới, sửa, xóa, trả chung/trả Job và gửi chat trên dữ liệu test
+  trước khi ghi giao dịch thật.
+- Các chính sách đăng nhập/RLS của ERP gốc không được nâng cấp trong bản này.
+  Tên người thực hiện lấy từ phiên đăng nhập app; không phải chữ ký xác thực DB.
+- Các kiểm thử logic, kiểm tra TypeScript và build chạy trên mã nguồn, không kết nối
+  database Supabase thực tế. Sau khi chạy SQL, vẫn cần kiểm tra với dữ liệu thật.

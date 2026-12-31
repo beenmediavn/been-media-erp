@@ -31,6 +31,8 @@ function AttendanceApp({ user }: { user: AppUser }) {
   const [reviewModal, setReviewModal] = useState<any>(null); // Modal phạt thợ cho Admin
   const [penaltyAmount, setPenaltyAmount] = useState(100000);
   const [penaltyNote, setPenaltyNote] = useState("");
+  const penaltyLock=useRef(false);
+  const [penaltyBusy,setPenaltyBusy]=useState(false);
 
   async function load() {
     setLoading(true);
@@ -140,33 +142,19 @@ function AttendanceApp({ user }: { user: AppUser }) {
 
   // Xử lý trừ lương vi phạm chấm công
   async function handleApplyPenalty() {
-    if (!reviewModal) return;
-    const { employee_id, job_id, id: record_id, note_default } = reviewModal;
-    const amount = -Math.abs(Number(penaltyAmount || 100000));
-    const reason = penaltyNote.trim() || note_default || "Vi phạm chấm công (thiếu ảnh / muộn giờ)";
-
-    const { error } = await supabase.from("salary_adjustments").insert([
-      {
-        employee_id,
-        job_id,
-        adjustment_date: date,
-        adjustment_type: "penalty",
-        amount,
-        note: `[Phạt Chấm công] ${reason}`,
-        received_by_studio: true,
-      },
-    ]);
-
-    if (error) {
-      alert("Lỗi khi trừ lương: " + error.message);
-      return;
-    }
-
-    // Đánh dấu bản ghi đã phạt
-    await supabase.from("attendance_records").update({ status: "penalized" }).eq("id", record_id);
-    alert(`Đã trừ ${Math.abs(amount).toLocaleString("vi-VN")} đ vào bảng lương của nhân sự!`);
-    setReviewModal(null);
-    load();
+    if (!reviewModal || penaltyLock.current || !admin) return;
+    const amount=Math.abs(Number(penaltyAmount));
+    if(!Number.isSafeInteger(amount)||amount<=0)return alert("Nhập số tiền phạt hợp lệ.");
+    const reason=penaltyNote.trim()||reviewModal.note_default;
+    if(!reason)return alert("Nhập rõ lý do.");
+    penaltyLock.current=true;setPenaltyBusy(true);
+    try{
+      const {error}=await supabase.rpc("record_attendance_penalty_clear",{p_assignment_id:reviewModal.assignment_id,p_amount:amount,p_note:reason,p_actor:user.full_name});
+      if(error)throw error;
+      alert(`Đã ghi nhận khoản phạt ${amount.toLocaleString("vi-VN")} đ. Chỉ tính vào tổng khi chọn Tất cả.`);
+      setReviewModal(null);await load();
+    }catch(e:any){alert("Chưa xác nhận ghi phạt: "+e.message+". Vui lòng tải lại và kiểm tra lịch sử.");}
+    finally {penaltyLock.current=false;setPenaltyBusy(false);}
   }
 
   return (
@@ -175,7 +163,7 @@ function AttendanceApp({ user }: { user: AppUser }) {
         <div>
           <h1 className="text-2xl font-black sm:text-3xl text-slate-800">CHẤM CÔNG</h1>
           <p className="text-xs sm:text-sm text-slate-500">
-            Check-in/out bắt buộc camera thường • Tải ảnh cùng khách từ máy • Đánh giá & trừ lương thợ
+            Check-in/out bắt buộc camera thường • Tải ảnh cùng khách từ máy • Đánh giá & ghi nhận phạt riêng
           </p>
         </div>
         <label className="text-xs sm:text-sm font-semibold text-slate-700">
@@ -281,7 +269,7 @@ function AttendanceApp({ user }: { user: AppUser }) {
                   Bỏ qua
                 </button>
                 <button
-                  onClick={handleApplyPenalty}
+                  disabled={penaltyBusy} onClick={handleApplyPenalty}
                   className="flex-1 rounded-xl bg-rose-600 py-2.5 font-bold text-white hover:bg-rose-700 shadow-sm"
                 >
                   Xác nhận trừ lương
@@ -451,7 +439,7 @@ function AdminView({
           const r = recordByAssignment.get(a.id);
           const hasMissingCustomer = !!r?.check_in_at && !r?.check_in_customer_url;
           const hasLate = Number(r?.late_minutes || 0) > 0;
-          const isPenalized = r?.status === "penalized";
+          const isPenalized = penalties.some(p=>p.employee_id===a.employee_id&&(p.attendance_assignment_id===a.id||(!p.attendance_assignment_id&&p.job_id===a.job_id&&p.adjustment_date===a.job_days?.shooting_date&&String(p.note||"").startsWith("[Phạt Chấm công]"))));
 
           return (
             <div key={a.id} className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-100">
@@ -467,8 +455,10 @@ function AdminView({
                   {/* NÚT ADMIN ĐÁNH GIÁ & TRỪ LƯƠNG NẾU THIẾU HẠNG MỤC HOẶC MUỘN */}
                   {(hasMissingCustomer || hasLate || !r?.check_in_at) && (
                     <button
+                      disabled={isPenalized}
                       onClick={() =>
                         onOpenReview({
+                          assignment_id: a.id,
                           employee_id: a.employee_id,
                           employee_name: a.employees?.full_name,
                           job_id: a.job_id,
@@ -486,7 +476,7 @@ function AdminView({
                           : "bg-rose-50 text-rose-700 border border-rose-300 hover:bg-rose-100"
                       }`}
                     >
-                      {isPenalized ? "Đã trừ lương" : "⚡ Đánh giá vi phạm"}
+                      {isPenalized ? "Đã ghi nhận phạt" : "⚡ Đánh giá vi phạm"}
                     </button>
                   )}
                 </div>
@@ -699,7 +689,7 @@ function CameraCapture({
 
 function AttendanceBadge({ r }: { r: any }) {
   if (!r?.check_in_at) return <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-bold text-slate-600">Chưa Check-in</span>;
-  if (r.status === "penalized") return <span className="rounded-full bg-rose-100 px-3 py-1 text-xs font-bold text-rose-700">⚠ Bị trừ lương</span>;
+  if (r.status === "penalized") return <span className="rounded-full bg-rose-100 px-3 py-1 text-xs font-bold text-rose-700">⚠ Đã ghi nhận phạt</span>;
   if (r.check_out_at) return <span className="rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-700">✓ Đã Check-out</span>;
   if (!r.check_in_customer_url) return <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-700">⚠ Thiếu ảnh cùng khách</span>;
   return <span className="rounded-full bg-blue-100 px-3 py-1 text-xs font-bold text-blue-700">Đang ở Job</span>;
