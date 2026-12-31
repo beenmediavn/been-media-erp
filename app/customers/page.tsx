@@ -6,6 +6,8 @@ import MainLayout from "../components/layout/MainLayout";
 import CustomerForm from "../components/CustomerForm";
 import { requireEditPin } from "@/lib/admin-pin";
 import { setOfflineCache } from "@/lib/offline-db";
+import { getSession, canAccess } from "@/lib/auth";
+import CustomerReceiptDialog from "../components/CustomerReceiptDialog";
 
 const money = (value: number | null | undefined) =>
   Number(value || 0).toLocaleString("vi-VN");
@@ -83,13 +85,16 @@ export default function CustomersPage() {
   const [editingCustomer, setEditingCustomer] = useState<any>(null);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
+  const [receiptSelection,setReceiptSelection]=useState<{jobId:string;customerId:string}|null>(null);
+  const [receiptAllowed,setReceiptAllowed]=useState(false);
+  useEffect(()=>{const u=getSession();setReceiptAllowed(!!u && canAccess(u.role,"receipt"));},[]);
 
   const loadCustomers = async () => {
     setLoading(true);
     try {
       const [{ data: custData, error: custErr }, { data: jobData }] = await Promise.all([
         supabase.from("customers").select("*").order("created_at", { ascending: false }),
-        supabase.from("jobs").select("id, customer_id, customer_name, customer_phone, status, total_price, deposit, debt")
+        supabase.from("jobs").select("id, job_code, event_name, deleted_at, customer_id, customer_name, customer_phone, status, total_price, deposit, debt")
       ]);
 
       if (custErr) {
@@ -286,6 +291,15 @@ export default function CustomersPage() {
                     >
                       Xóa
                     </button>
+                    {receiptAllowed && (() => {
+                      // For receipts require the exact customer ID, never the legacy name/phone match.
+                      const jobs=(customer.jobs||[]).filter((j:any)=>String(j.customer_id)===String(customer.id)&&!j.deleted_at);
+                      if(!jobs.length)return null;
+                      if(jobs.length===1)return <button className="ml-2 rounded bg-emerald-700 px-3 py-1 text-sm font-semibold text-white hover:bg-emerald-800" onClick={()=>setReceiptSelection({jobId:jobs[0].id,customerId:customer.id})}>Xuất phiếu</button>;
+                      return <select aria-label="Chọn Job xuất phiếu" value="" className="ml-2 max-w-48 rounded border border-emerald-300 px-2 py-1 text-sm" onChange={e=>{if(e.target.value)setReceiptSelection({jobId:e.target.value,customerId:customer.id});}}>
+                        <option value="">Xuất phiếu theo Job</option>{jobs.map((j:any)=><option key={j.id} value={j.id}>{j.job_code} · {j.event_name||"Dịch vụ"}</option>)}
+                      </select>;
+                    })()}
                   </td>
                 </tr>
               ))}
@@ -294,6 +308,7 @@ export default function CustomersPage() {
         </div>
       </div>
 
+      {receiptSelection && <CustomerReceiptDialog {...receiptSelection} onClose={()=>setReceiptSelection(null)}/>}
       {openForm && (
         <CustomerForm
           editingCustomer={editingCustomer}

@@ -4,7 +4,7 @@ import MainLayout from "../components/layout/MainLayout";
 import { supabase } from "@/lib/supabase";
 import { formatDateTimeVN } from "@/lib/date-vn";
 
-const LABELS:Record<string,string>={jobs:"Job",customers:"Khách hàng",job_assignments:"Phân công",salary_adjustments:"Lương phát sinh",google_drive_files:"Sản phẩm"};
+const LABELS:Record<string,string>={customer_receipt:"Phiếu thanh toán",jobs:"Job",customers:"Khách hàng",job_assignments:"Phân công",salary_adjustments:"Lương phát sinh",google_drive_files:"Sản phẩm"};
 export default function AuditPage(){
  const [rows,setRows]=useState<any[]>([]),[loading,setLoading]=useState(true),[filter,setFilter]=useState("");
  async function load(){setLoading(true);const {data,error}=await supabase.from("audit_logs").select("*").order("created_at",{ascending:false}).limit(500);setLoading(false);if(error)return alert(error.message);setRows(data||[])}

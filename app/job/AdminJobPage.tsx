@@ -10,6 +10,7 @@ import { formatDateVN } from "@/lib/date-vn";
 import Time24Input from "@/app/components/Time24Input";
 import EmployeePicker from "@/app/components/EmployeePicker";
 import { requireEditPin } from "@/lib/admin-pin";
+import CustomerReceiptDialog from "../components/CustomerReceiptDialog";
 
 const money = (value: number | string | null | undefined) =>
   Number(value || 0).toLocaleString("vi-VN") + " đ";
@@ -107,7 +108,7 @@ export const isJobDoneActual = (job: any) => {
 };
 
 export const getJobDetailedStatus = (job: any) => {
-  const total = Number(job?.total_price || 0) + Number(job?.extra_fee || 0);
+  const total = Number(job?.total_price || 0);
   const deposit = Number(job?.deposit || 0);
   const debt = Number(job?.debt ?? (total - deposit));
   const isPaid = total > 0 ? debt <= 0 : deposit > 0;
@@ -720,7 +721,7 @@ export default function AdminJobPage() {
       if (statusTab === "upcoming" && !hasFutureDate) return false;
       if (statusTab === "incomplete" && isDone) return false;
 
-      const total = Number(job.total_price || 0) + Number(job.extra_fee || 0);
+      const total = Number(job.total_price || 0);
       const deposit = Number(job.deposit || 0);
       const debt = Number(job.debt ?? (total - deposit));
       const isPaid = total > 0 ? debt <= 0 : deposit > 0;
@@ -826,7 +827,7 @@ export default function AdminJobPage() {
             <tbody className="divide-y text-slate-700">
               {filteredJobs.map((job) => {
                 const statusInfo = getJobDetailedStatus(job);
-                const total = Number(job.total_price || 0) + Number(job.extra_fee || 0);
+                const total = Number(job.total_price || 0);
                 const deposit = Number(job.deposit || 0);
                 const debt = Number(job.debt ?? (total - deposit));
 
@@ -1584,6 +1585,7 @@ function JobDetail({ job, onClose, onEdit, onDelete, onReload }: any) {
   const deposit = Number(job.deposit || 0);
   const debt = Number(job.debt ?? total - deposit);
 
+  const [showReceipt, setShowReceipt] = useState(false);
   const [showPayModal, setShowPayModal] = useState(false);
   const [payAmount, setPayAmount] = useState(debt > 0 ? debt : 0);
   const [payNote, setPayNote] = useState("Thanh toán bổ sung");
@@ -1884,7 +1886,15 @@ function JobDetail({ job, onClose, onEdit, onDelete, onReload }: any) {
           </div>
         )}
 
-        <div className="sticky bottom-0 z-25 flex justify-end gap-2 border-t bg-white px-6 py-4 rounded-b-2xl">
+        {showReceipt && <CustomerReceiptDialog jobId={job.id} onClose={() => setShowReceipt(false)} />}
+        <div className="sticky bottom-0 z-25 flex flex-wrap justify-end gap-2 border-t bg-white px-4 sm:px-6 py-4 rounded-b-2xl">
+          <button
+            type="button"
+            onClick={() => setShowReceipt(true)}
+            className="rounded-xl bg-emerald-700 px-4 py-2 font-semibold text-white hover:bg-emerald-800 shadow-sm"
+          >
+            Xuất phiếu thanh toán
+          </button>
           <button
             onClick={copyFullJob}
             className="rounded-xl bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-700 shadow-sm"
